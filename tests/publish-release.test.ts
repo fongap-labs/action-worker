@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { newUnreleasedLines } from "../scripts/changelog-release-notes.ts";
 import {
   assertReleaseVersionOrder,
+  assertVerifiedAdfilterTag,
+  adfilterSourceIsCurrent,
   buildReleaseTitle,
   mirrorSourceIsCurrent,
   sha256File,
@@ -74,6 +76,35 @@ test("named release namespaces do not compare versions with unrelated products",
   assert.throws(() =>
     assertReleaseVersionOrder(releases, "main", "2027.1.2", "v2027.1.2")
   );
+});
+
+test("AdFilter only accepts the verified product tag and exact public distribution route", () => {
+  const repository = "fongap-labs/external-vault";
+  assert.doesNotThrow(() => assertVerifiedAdfilterTag(
+    repository, "main", repository, "adfilter", "2027.1.2", false, "adfilter-v2027.1.2"
+  ));
+  for (const [source, branch, target, key, pre, tag] of [
+    ["fongap-labs/internal-vault", "main", repository, "adfilter", false, "adfilter-v2027.1.2"],
+    [repository, "next", repository, "adfilter", false, "adfilter-v2027.1.2"],
+    [repository, "main", "fongap-labs/delta", "adfilter", false, "adfilter-v2027.1.2"],
+    [repository, "main", repository, "other", false, "adfilter-v2027.1.2"],
+    [repository, "main", repository, "adfilter", true, "adfilter-v2027.1.2"],
+    [repository, "main", repository, "adfilter", false, "v2027.1.2"],
+  ] as const) {
+    assert.throws(() => assertVerifiedAdfilterTag(source, branch, target, key, "2027.1.2", pre, tag));
+  }
+});
+
+test("AdFilter source remains eligible only while its public data and attribution are unchanged", () => {
+  assert.equal(adfilterSourceIsCurrent({status:"identical"}), true);
+  assert.equal(adfilterSourceIsCurrent({status:"ahead",files:[{filename:"output/market/manifest.json"}]}), true);
+  for (const filename of ["output/adfilter/release.json", "output/adfilter/LICENSE",
+    "tools/adfilter/tool.json", "tools/catalog.json", "THIRD_PARTY_NOTICES.md"]) {
+    assert.equal(adfilterSourceIsCurrent({status:"ahead",files:[{filename}]}), false);
+  }
+  assert.equal(adfilterSourceIsCurrent({status:"ahead",files:[{filename:"elsewhere.txt",previous_filename:"output/adfilter/adfilter.txt"}]}), false);
+  assert.equal(adfilterSourceIsCurrent({status:"diverged",files:[]}), false);
+  assert.equal(adfilterSourceIsCurrent({status:"ahead"}), false);
 });
 
 test("release titles are the product name followed by the version", () => {

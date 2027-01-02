@@ -4007,11 +4007,21 @@ fn resolve_release_target_command() -> PolicyResult<()> {
         &mut |milliseconds| std::thread::sleep(Duration::from_millis(milliseconds)),
     )?;
     let parsed_branches = aw_engine::policy::parse_branch_policy(&branch_policy)?;
-    aw_engine::release_target::assert_manual_artifact_producer(
-        &request,
-        &producer_run,
-        parsed_branches.default_branch(&control_repository).unwrap_or(""),
-    )?;
+    let default_control_branch = parsed_branches.default_branch(&control_repository).unwrap_or("");
+    let adfilter = aw_engine::release_target::is_adfilter_release_request(&request);
+    if adfilter {
+        let attempt = producer_run.get("run_attempt").and_then(Value::as_u64).unwrap_or(0);
+        let jobs = control.get(&format!(
+            "repos/{artifact_repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+        )).map_err(|error| PolicyError::new(error.message, 75))?;
+        aw_engine::release_target::assert_adfilter_artifact_producer(
+            &request, &producer_run, &jobs, default_control_branch,
+        )?;
+    } else {
+        aw_engine::release_target::assert_manual_artifact_producer(
+            &request, &producer_run, default_control_branch,
+        )?;
+    }
     let artifacts = control
         .get(&format!(
             "repos/{artifact_repository}/actions/runs/{run_id}/artifacts?per_page=100"
@@ -4042,6 +4052,17 @@ fn resolve_release_target_command() -> PolicyResult<()> {
     }
     let manifest = read_json_file(&std::path::Path::new(&artifact_root).join("release-manifest.json").to_string_lossy())?;
     let provenance = read_json_file(&std::path::Path::new(&artifact_root).join("release-provenance.json").to_string_lossy())?;
+    if adfilter {
+        let sha = request.get("source_sha").and_then(Value::as_str).unwrap_or("");
+        let public_manifest = control.get(&format!(
+            "repos/{source}/contents/output/adfilter/release.json?ref={sha}"
+        )).map_err(|error| PolicyError::new(error.message, 75))?;
+        let bytes = decode_manifest_content(&public_manifest)
+            .map_err(|error| PolicyError::new(error, 65))?;
+        let expected: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| PolicyError::new("Invalid public AdFilter release manifest.", 65))?;
+        aw_engine::release_target::assert_adfilter_manifest_binding(&request, &manifest, &expected)?;
+    }
     let target = aw_engine::release_target::release_target_from_artifact(
         &request,
         &manifest,
@@ -4138,6 +4159,7 @@ fn resolve_release_target_command() -> PolicyResult<()> {
         format!("owner={}", target.owner),
         format!("repository_name={}", target.repository_name),
         format!("target_repository={}", target.target_repository),
+        format!("release_tag={}", target.release_tag),
     ])
     .map_err(|error| PolicyError::new(error, 65))?;
     println!("Verified release target scope from the approved artifact and repository policy.");

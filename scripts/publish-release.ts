@@ -377,17 +377,32 @@ export function mirrorSourceIsCurrent(comparison: unknown, releaseKey: string): 
 // The source must be the default-branch head, except for a mirror. Other releases merge their
 // changelog commits to the default branch while a sync batch runs, so a mirror's source goes stale
 // as soon as the first of them publishes. The pins must still be unchanged, so that is allowed.
+export function adfilterSourceIsCurrent(comparison: unknown): boolean {
+  if (isJsonRecord(comparison) && comparison.status === "identical") return true;
+  if (!isJsonRecord(comparison) || comparison.status !== "ahead" ||
+      !Array.isArray(comparison.files) || comparison.files.length >= 300) return false;
+  return comparison.files.every((file) => {
+    const path = getJsonString(file, "filename");
+    const previous = getJsonString(file, "previous_filename");
+    const protectedPath = (name: string) => name.startsWith("output/adfilter/") ||
+      name.startsWith("tools/adfilter/") || name === "THIRD_PARTY_NOTICES.md" ||
+      name === "tools/catalog.json";
+    return path !== "" && !protectedPath(path) && !protectedPath(previous);
+  });
+}
+
 async function assertSourceCurrent(
   sourceRepository: string,
   sourceSha: string,
   defaultSha: string,
   manifest: ReleaseManifest,
-  token: string
+  token: string,
+  adfilter = false
 ): Promise<void> {
   if (sourceSha === defaultSha) {
     return;
   }
-  if (manifest.changelog_entries === undefined) {
+  if (manifest.changelog_entries === undefined && !adfilter) {
     throw new CliError(
       `::error::Release source must be the current default-branch HEAD: expected=${defaultSha} actual=${sourceSha}.`,
       65
@@ -397,12 +412,25 @@ async function assertSourceCurrent(
     `repos/${sourceRepository}/compare/${sourceSha}...${defaultSha}`,
     token
   );
-  if (!mirrorSourceIsCurrent(comparison, manifest.release_key)) {
+  if (!(adfilter ? adfilterSourceIsCurrent(comparison) : mirrorSourceIsCurrent(comparison, manifest.release_key))) {
     throw new CliError(
       `::error::Mirror source ${sourceSha} is not behind ${defaultSha} with ${manifest.release_key} unchanged.`,
       65
     );
   }
+}
+
+export function assertVerifiedAdfilterTag(
+  sourceRepository: string, sourceBranch: string, targetRepository: string,
+  releaseKey: string, version: string, isPrerelease: boolean, tag: string
+): void {
+  if (sourceRepository !== "fongap-labs/external-vault" ||
+      targetRepository !== sourceRepository || sourceBranch !== "main" ||
+      releaseKey !== "adfilter" || isPrerelease ||
+      tag !== `adfilter-v${version}`) {
+    throw new CliError("AdFilter release requires its verified stable publication identity.", 77);
+  }
+  assertReleaseVersion(sourceRepository, sourceBranch, version, false);
 }
 
 async function main(): Promise<void> {
@@ -458,6 +486,7 @@ async function main(): Promise<void> {
   const artifactRunId = request.artifact_run_id;
   const artifactName = request.artifact_name;
   const requestId = request.request_id;
+  const adfilter = requestId.startsWith("adfilter-task-");
 
   const controlRepository = process.env.GITHUB_REPOSITORY ?? "";
   if (artifactRepository !== sourceRepository && artifactRepository !== controlRepository) {
@@ -684,17 +713,19 @@ async function main(): Promise<void> {
         77
       );
     }
-    tag = releaseTagForRecord(sourceRecord, manifest.version);
+    tag = adfilter ? (process.env.AW_VERIFIED_RELEASE_TAG ?? "") :
+      releaseTagForRecord(sourceRecord, manifest.version);
     const name = buildReleaseTitle(manifest.release_name, manifest.version);
     const isPrerelease = manifest.prerelease ?? false;
-    assertReleaseTag(
-      sourceRepository,
-      sourceBranch,
-      manifest.release_key,
-      manifest.version,
-      isPrerelease,
-      tag
-    );
+    const assertPublicationTag = () => {
+      if (adfilter) {
+        assertVerifiedAdfilterTag(sourceRepository, sourceBranch, targetRepository,
+          manifest.release_key, manifest.version, isPrerelease, tag);
+      } else {
+        assertReleaseTag(sourceRepository, sourceBranch, manifest.release_key, manifest.version, isPrerelease, tag);
+      }
+    };
+    assertPublicationTag();
     const licenseExpression = manifest.license?.expression ?? "Apache-2.0";
     const licenseFile = manifest.license?.file ?? "";
 
@@ -764,11 +795,11 @@ async function main(): Promise<void> {
         75
       );
     }
-    await assertSourceCurrent(sourceRepository, sourceSha, defaultSha, manifest, controlToken);
+    await assertSourceCurrent(sourceRepository, sourceSha, defaultSha, manifest, controlToken, adfilter);
     if (targetRepository !== sourceRepository || (!isBeta && targetSha !== sourceSha)) {
       await assertTrustedMainWrite(sourceReader, targetRepository, targetSha, true, targetBranch);
     }
-    const releaseSha = targetSha;
+    const releaseSha = adfilter ? sourceSha : targetSha;
     const releaseTagUrl = `https://github.com/${targetRepository}/releases/tag/${tag}`;
     const releaseNotes =
       manifest.release_notes ||
@@ -907,7 +938,7 @@ async function main(): Promise<void> {
         targetRepository
       );
     }
-    assertReleaseTag(sourceRepository, sourceBranch, manifest.release_key, manifest.version, isPrerelease, tag);
+    assertPublicationTag();
     isPublishAttempted = true;
     await runGithubCli(
       [
@@ -917,7 +948,7 @@ async function main(): Promise<void> {
         `repos/${targetRepository}/releases/${releaseId}`,
         "-F",
         "draft=false",
-        ...(isBeta || isPrerelease ? ["-f", "make_latest=false"] : []),
+        ...(isBeta || isPrerelease || adfilter ? ["-f", "make_latest=false"] : []),
       ],
       releaseWriteToken
     );
