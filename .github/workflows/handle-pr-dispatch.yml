@@ -431,7 +431,16 @@ jobs:
               exit 75
             }
             if jq -e --arg repo "$REPOSITORY" '.draft == false and .head.repo.full_name == $repo' <<< "$pull" >/dev/null; then
-              relation="$(gh api "repos/$REPOSITORY/compare/$BASE_SHA...$HEAD_SHA" --jq '.status')"
+              # PR base.sha can remain at the last merge-base while the target
+              # branch has advanced. Compare against the live target ref so a
+              # stale head is refreshed before it can receive CI evidence.
+              ref_path="${AW_PR_TARGET_BRANCH//\//%2F}"
+              live_base_sha="$(gh api "repos/$REPOSITORY/git/ref/heads/$ref_path" --jq '.object.sha')"
+              [[ "$live_base_sha" =~ ^[0-9a-f]{40}$ ]] || {
+                echo "::error::Could not resolve the live PR target branch SHA." >&2
+                exit 75
+              }
+              relation="$(gh api "repos/$REPOSITORY/compare/$live_base_sha...$HEAD_SHA" --jq '.status')"
               case "$relation" in
                 ahead|identical) ;;
                 behind|diverged) echo 'needs_refresh=true' >> "$GITHUB_OUTPUT" ;;
