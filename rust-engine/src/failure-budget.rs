@@ -46,6 +46,28 @@ pub fn decide_ci_failure_retry(
     branch_policy: &Value,
     authority: &StatusAuthority,
 ) -> PolicyResult<CiFailureRetryDecision> {
+    decide_ci_failure_retry_with_mode(
+        response, reader, control_repository, target_repository, target_sha, ci_context,
+        now_ms, contract, branch_policy, authority, false,
+    )
+}
+
+// A verified newer control revision may justify revalidation, but it must
+// consume the same signed failure budget rather than resetting it.
+#[allow(clippy::too_many_arguments)]
+fn decide_ci_failure_retry_with_mode(
+    response: &Value,
+    reader: &dyn GithubRead,
+    control_repository: &str,
+    target_repository: &str,
+    target_sha: &str,
+    ci_context: &str,
+    now_ms: i64,
+    contract: &GateContract,
+    branch_policy: &Value,
+    authority: &StatusAuthority,
+    stale_control: bool,
+) -> PolicyResult<CiFailureRetryDecision> {
     let latest = match latest_ci_status(response, ci_context) {
         Some(latest)
             if text(&latest, "state") == "failure"
@@ -65,7 +87,7 @@ pub fn decide_ci_failure_retry(
     };
     let marker = match parse_ci_failure_marker(&StatusAuthority::original_status_description(&latest))
     {
-        Some(marker) if marker.retryable => marker,
+        Some(marker) if marker.retryable || stale_control => marker,
         _ => return Ok(CiFailureRetryDecision::Stop),
     };
     let history = read(
@@ -111,12 +133,13 @@ pub fn decide_ci_failure_retry(
         .cloned()
         .unwrap_or_default();
     for status in statuses {
-        let historical =
-            match parse_ci_failure_marker(&StatusAuthority::original_status_description(status)) {
-                Some(marker) if marker.retryable => marker,
-                _ => continue,
-            };
-        let _ = historical;
+        // Preserve the existing transient budget across fingerprints and also
+        // count permanent markers for the same cause across control revisions.
+        match parse_ci_failure_marker(&StatusAuthority::original_status_description(status)) {
+            Some(historical) if historical.fingerprint == marker.fingerprint
+                || (marker.retryable && historical.retryable) => {}
+            _ => continue,
+        }
         let run_id = trusted_control_run_id(text(status, "target_url"), control_repository);
         let attempt = StatusAuthority::run_attempt(status);
         let (Some(run_id), Some(attempt)) = (run_id, attempt) else {
@@ -125,12 +148,22 @@ pub fn decide_ci_failure_retry(
         if !seen.insert(format!("{run_id}:{attempt}")) {
             continue;
         }
-        let run = read(
-            reader,
-            &format!("repos/{control_repository}/actions/runs/{run_id}"),
-        )?;
+        let run_path = format!("repos/{control_repository}/actions/runs/{run_id}");
+        let run = read(reader, &run_path)?;
         if ACTIVE_RUN_STATES.contains(&text(&run, "status")) {
             return Ok(CiFailureRetryDecision::Wait);
+        }
+        let current_attempt = run.get("run_attempt").and_then(Value::as_u64);
+        let failed_run = if current_attempt.is_some_and(|current| current > attempt) {
+            read(reader, &format!("{run_path}/attempts/{attempt}"))?
+        } else {
+            run.clone()
+        };
+        if failed_run.get("run_attempt").and_then(Value::as_u64) != Some(attempt)
+            || !crate::is_full_sha(text(&run, "head_sha"))
+            || text(&failed_run, "head_sha") != text(&run, "head_sha")
+        {
+            return Ok(CiFailureRetryDecision::Stop);
         }
         let options = VerifiedCiEvidenceOptions {
             control_repository,
@@ -140,7 +173,7 @@ pub fn decide_ci_failure_retry(
             ..Default::default()
         };
         if !is_verified_ci_failure_run(
-            &run,
+            &failed_run,
             status,
             ci_context,
             &options,
@@ -157,6 +190,11 @@ pub fn decide_ci_failure_retry(
     }
     if failure_count < 1 {
         return Ok(CiFailureRetryDecision::Stop);
+    }
+    if !marker.retryable {
+        // Only the caller which verified an actual forward control revision
+        // may reach this branch. Permanent failures otherwise remain blocked.
+        return Ok(CiFailureRetryDecision::Retry);
     }
     let failed_at = match parse_timestamp(text(&latest, "created_at")) {
         Some(value) => value,
@@ -323,6 +361,8 @@ pub fn has_stale_ci_evidence_failure(
     target_sha: &str,
     current_control_head_sha: &str,
     context: &str,
+    now_ms: i64,
+    contract: &GateContract,
     branch_policy: &Value,
     authority: &StatusAuthority,
 ) -> PolicyResult<bool> {
@@ -459,7 +499,18 @@ pub fn has_stale_ci_evidence_failure(
         let jobs = read(reader, &format!("{run_path}/attempts/{attempt}/jobs?per_page=100"))?;
         return Ok(legacy_marker_publish_attempt(&jobs, run_id, attempt));
     }
-    Ok(text(&comparison, "status") == "ahead")
+    if text(&comparison, "status") != "ahead" {
+        return Ok(false);
+    }
+    // Existing individually reviewed legacy receipts retain their exact one-time
+    // path. All classified failures use the shared, bounded retry decision.
+    if reviewed_cleanup_retry || reviewed_mirror_retry {
+        return Ok(true);
+    }
+    Ok(decide_ci_failure_retry_with_mode(
+        response, reader, control_repository, target_repository, target_sha, context,
+        now_ms, contract, branch_policy, authority, true,
+    )? == CiFailureRetryDecision::Retry)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -579,6 +630,16 @@ mod tests {
         })
     }
 
+    fn failure_contract() -> GateContract {
+        GateContract {
+            trusted_workflows: std::collections::BTreeMap::from([(
+                "ci_failure".to_string(),
+                vec![".github/workflows/central-ci-dispatch.yml".to_string()],
+            )]),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn decisions_are_enum_stable() {
         assert_ne!(CiFailureRetryDecision::Retry, CiFailureRetryDecision::Wait);
@@ -655,7 +716,7 @@ mod tests {
             SHA,
             &"d".repeat(40),
             "CI Evidence",
-            &policy,
+            parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy,
             &authority
         )
         .unwrap());
@@ -687,7 +748,13 @@ mod tests {
     }
 
     fn signed_failure_status(authority: &StatusAuthority, description: &str) -> Value {
-        let target_url = "https://github.com/fongap-labs/action-worker/actions/runs/42";
+        signed_failure_status_at(authority, description, 42, "1", "2026-01-01T00:00:00Z")
+    }
+
+    fn signed_failure_status_at(
+        authority: &StatusAuthority, description: &str, run_id: u64, attempt: &str, timestamp: &str,
+    ) -> Value {
+        let target_url = format!("https://github.com/{CONTROL}/actions/runs/{run_id}");
         let description = authority
             .sign(
                 &CommitStatus {
@@ -698,7 +765,7 @@ mod tests {
                     description: description.to_string(),
                     target_url: target_url.to_string(),
                 },
-                "1",
+                attempt,
             )
             .unwrap();
         json!({
@@ -706,8 +773,8 @@ mod tests {
             "state": "failure",
             "description": description,
             "target_url": target_url,
-            "updated_at": "2026-01-01T00:00:00Z",
-            "created_at": "2026-01-01T00:00:00Z"
+            "updated_at": timestamp,
+            "created_at": timestamp
         })
     }
 
@@ -723,6 +790,14 @@ mod tests {
             "status": "completed",
             "conclusion": "failure"
         })
+    }
+
+    fn dated_failure_run(control_sha: &str, run_id: u64) -> Value {
+        let mut run = failed_control_run(control_sha);
+        run["id"] = json!(run_id);
+        run["run_started_at"] = json!("2025-12-31T23:50:00Z");
+        run["updated_at"] = json!("2026-01-01T00:01:00Z");
+        run
     }
 
     fn control_comparison(
@@ -743,16 +818,16 @@ mod tests {
         let current_control_sha = "e".repeat(40);
         let old_control_sha = "d".repeat(40);
         let run_path = format!("repos/{CONTROL}/actions/runs/42");
-        let reader = FakeReader(std::collections::BTreeMap::from([
-            (run_path, failed_control_run(&old_control_sha)),
-            control_comparison(&old_control_sha, &current_control_sha, "ahead"),
-        ]));
-
         for marker in [
             format!("R0:{}", "a".repeat(62)),
             format!("N:{}", "b".repeat(62)),
         ] {
             let response = json!({"statuses": [signed_failure_status(&authority, &marker)]});
+            let reader = FakeReader(std::collections::BTreeMap::from([
+                (run_path.clone(), dated_failure_run(&old_control_sha, 42)),
+                control_comparison(&old_control_sha, &current_control_sha, "ahead"),
+                (format!("repos/{TARGET}/commits/{SHA}/statuses?per_page=100&page=1"), response["statuses"].clone()),
+            ]));
             assert!(
                 has_stale_ci_evidence_failure(
                     &response,
@@ -762,12 +837,99 @@ mod tests {
                     SHA,
                     &current_control_sha,
                     "CI Evidence",
-                    &policy,
+                    parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy,
                     &authority
                 )
                 .unwrap()
             );
         }
+    }
+
+    #[test]
+    fn newer_control_revisions_share_the_same_verified_failure_budget() {
+        let authority = authority();
+        let policy = branch_policy();
+        let contract = failure_contract();
+        let now = parse_timestamp("2026-01-01T01:00:00Z").unwrap();
+        let current = "e".repeat(40);
+        let last_control = "d".repeat(40);
+        let marker = format!("N:{}", "b".repeat(62));
+        let last = signed_failure_status(&authority, &marker);
+        let prior = signed_failure_status_at(&authority, &marker, 41, "1", "2025-12-31T23:59:00Z");
+        let earlier = signed_failure_status_at(&authority, &marker, 40, "1", "2025-12-31T23:58:00Z");
+        let history_path = format!("repos/{TARGET}/commits/{SHA}/statuses?per_page=100&page=1");
+        let response = json!({"statuses": [last.clone()]});
+        let evaluate = |history: Value, run40: Value| {
+            let reader = FakeReader(std::collections::BTreeMap::from([
+                (format!("repos/{CONTROL}/actions/runs/42"), dated_failure_run(&last_control, 42)),
+                (format!("repos/{CONTROL}/actions/runs/41"), dated_failure_run(&"c".repeat(40), 41)),
+                (format!("repos/{CONTROL}/actions/runs/40"), run40),
+                control_comparison(&last_control, &current, "ahead"),
+                (history_path.clone(), history),
+            ]));
+            has_stale_ci_evidence_failure(
+                &response, &reader, CONTROL, TARGET, SHA, &current, "CI Evidence",
+                now, &contract, &policy, &authority,
+            ).unwrap()
+        };
+        let run40 = dated_failure_run(&"b".repeat(40), 40);
+        // One original failure or two distinct failures still permits review of
+        // an actual newer control revision. Duplicate statuses do not use a slot.
+        assert!(evaluate(json!([last.clone()]), run40.clone()));
+        assert!(evaluate(json!([last.clone(), prior.clone(), prior.clone()]), run40.clone()));
+        // Three completed, signed attempts for the same root are terminal even
+        // though the controller has advanced again.
+        assert!(!evaluate(json!([last.clone(), prior.clone(), earlier.clone()]), run40.clone()));
+        // A different permanent fingerprint or untrusted duplicate cannot
+        // consume a slot in this cause's retry budget.
+        let other = signed_failure_status_at(&authority, &format!("N:{}", "a".repeat(62)), 40, "1", "2025-12-31T23:58:00Z");
+        assert!(evaluate(json!([last.clone(), prior.clone(), other]), run40.clone()));
+        let mut unsigned = earlier.clone();
+        unsigned["description"] = json!(marker);
+        assert!(evaluate(json!([last.clone(), prior.clone(), unsigned]), run40.clone()));
+        // Missing, reordered or truncated history cannot authorize an extra run.
+        assert!(!evaluate(json!([prior.clone()]), run40.clone()));
+        assert!(!evaluate(json!(vec![last.clone(); 100]), run40.clone()));
+        let mut wrong_attempt = run40;
+        wrong_attempt["run_attempt"] = json!(0);
+        assert!(!evaluate(json!([last, prior, earlier]), wrong_attempt));
+    }
+
+    #[test]
+    fn transient_retry_budget_counts_same_cause_permanent_failures_and_exact_attempts() {
+        let authority = authority();
+        let policy = branch_policy();
+        let contract = failure_contract();
+        let now = parse_timestamp("2026-01-01T01:00:00Z").unwrap();
+        let fingerprint = "b".repeat(62);
+        let transient = signed_failure_status(&authority, &format!("R0:{fingerprint}"));
+        let permanent = format!("N:{fingerprint}");
+        let prior = signed_failure_status_at(&authority, &permanent, 41, "1", "2025-12-31T23:59:00Z");
+        let older = signed_failure_status_at(&authority, &permanent, 40, "1", "2025-12-31T23:58:00Z");
+        let response = json!({"statuses": [transient.clone()]});
+        let history_path = format!("repos/{TARGET}/commits/{SHA}/statuses?per_page=100&page=1");
+        let old_attempt = dated_failure_run(&"c".repeat(40), 41);
+        let mut latest_attempt = old_attempt.clone();
+        latest_attempt["run_attempt"] = json!(2);
+        latest_attempt["conclusion"] = json!("success");
+        let evaluate = |history: Value, original: Value| {
+            let reader = FakeReader(std::collections::BTreeMap::from([
+                (format!("repos/{CONTROL}/actions/runs/42"), dated_failure_run(&"d".repeat(40), 42)),
+                (format!("repos/{CONTROL}/actions/runs/41"), latest_attempt.clone()),
+                (format!("repos/{CONTROL}/actions/runs/41/attempts/1"), original),
+                (format!("repos/{CONTROL}/actions/runs/40"), dated_failure_run(&"b".repeat(40), 40)),
+                (history_path.clone(), history),
+            ]));
+            decide_ci_failure_retry(
+                &response, &reader, CONTROL, TARGET, SHA, "CI Evidence", now,
+                &contract, &policy, &authority,
+            ).unwrap()
+        };
+        assert_eq!(evaluate(json!([transient.clone(), prior.clone()]), old_attempt.clone()), CiFailureRetryDecision::Retry);
+        assert_eq!(evaluate(json!([transient.clone(), prior.clone(), older]), old_attempt.clone()), CiFailureRetryDecision::Stop);
+        let mut wrong = old_attempt;
+        wrong["run_attempt"] = json!(2);
+        assert_eq!(evaluate(json!([transient, prior]), wrong), CiFailureRetryDecision::Stop);
     }
 
     #[test]
@@ -793,7 +955,7 @@ mod tests {
                 SHA,
                 &current_control_sha,
                 "CI Evidence",
-                &policy,
+                parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy,
                 &authority
             )
             .unwrap()
@@ -826,7 +988,7 @@ mod tests {
                 SHA,
                 &current_control_sha,
                 "CI Evidence",
-                &policy,
+                parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy,
                 &authority
             )
             .unwrap()
@@ -844,7 +1006,7 @@ mod tests {
                 SHA,
                 &current_control_sha,
                 "CI Evidence",
-                &policy,
+                parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy,
                 &authority
             )
             .unwrap()
@@ -865,7 +1027,7 @@ mod tests {
                 SHA,
                 &current_control_sha,
                 "CI Evidence",
-                &policy,
+                parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy,
                 &authority
             )
             .unwrap()
@@ -925,7 +1087,7 @@ mod tests {
                 (run_path.clone(), run), (compare_path.clone(), comparison.clone()), (jobs_path.clone(), jobs)
             ]));
             has_stale_ci_evidence_failure(response, &reader, CONTROL, TARGET, SHA, &current,
-                "CI Evidence", &policy, &authority).unwrap()
+                "CI Evidence", parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy, &authority).unwrap()
         };
         assert!(evaluate(&response, run.clone(), jobs.clone()));
         let mut current_run = run.clone();
@@ -982,7 +1144,7 @@ mod tests {
         ]));
         assert!(has_stale_ci_evidence_failure(
             &signed(target, sha, url), &reader, CONTROL, target, sha, current,
-            context, &policy, &authority
+            context, parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy, &authority
         ).unwrap());
         for (other_target, other_sha, other_url) in [
             (TARGET, sha, url),
@@ -991,14 +1153,14 @@ mod tests {
         ] {
             assert!(!has_stale_ci_evidence_failure(
                 &signed(other_target, other_sha, other_url), &reader, CONTROL,
-                other_target, other_sha, current, context, &policy, &authority
+                other_target, other_sha, current, context, parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy, &authority
             ).unwrap());
         }
         run["status"] = json!("in_progress");
         let active = FakeReader(std::collections::BTreeMap::from([(run_path, run)]));
         assert!(!has_stale_ci_evidence_failure(
             &signed(target, sha, url), &active, CONTROL, target, sha, current,
-            context, &policy, &authority
+            context, parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy, &authority
         ).unwrap());
     }
 
@@ -1035,7 +1197,7 @@ mod tests {
         ]));
         assert!(has_stale_ci_evidence_failure(
             &signed(target, sha, url), &reader, CONTROL, target, sha, current,
-            context, &policy, &authority
+            context, parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy, &authority
         ).unwrap());
         for (other_target, other_sha, other_url) in [
             (TARGET, sha, url),
@@ -1044,7 +1206,7 @@ mod tests {
         ] {
             assert!(!has_stale_ci_evidence_failure(
                 &signed(other_target, other_sha, other_url), &reader, CONTROL,
-                other_target, other_sha, current, context, &policy, &authority
+                other_target, other_sha, current, context, parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy, &authority
             ).unwrap());
         }
         let mut different_control = run.clone();
@@ -1054,13 +1216,13 @@ mod tests {
         ]));
         assert!(!has_stale_ci_evidence_failure(
             &signed(target, sha, url), &wrong_control, CONTROL, target, sha, current,
-            context, &policy, &authority
+            context, parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy, &authority
         ).unwrap());
         run["status"] = json!("in_progress");
         let active = FakeReader(std::collections::BTreeMap::from([(run_path, run)]));
         assert!(!has_stale_ci_evidence_failure(
             &signed(target, sha, url), &active, CONTROL, target, sha, current,
-            context, &policy, &authority
+            context, parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy, &authority
         ).unwrap());
     }
 
@@ -1147,7 +1309,7 @@ mod tests {
                     SHA,
                     &current_control_sha,
                     "CI Evidence",
-                    &policy,
+                    parse_timestamp("2026-01-01T01:00:00Z").unwrap(), &failure_contract(), &policy,
                     &authority
                 )
                 .unwrap()
