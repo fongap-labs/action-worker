@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 export type DshValidationTier = "L1" | "L2" | "L3";
 export type DshValidationDecision = "PASS" | "FAIL" | "BLOCKED" | "REVIEW_REQUIRED";
-export type DshReleaseChannel = "stable" | "alpha" | "beta" | "rc" | "other_prerelease";
+import type { DshReleaseChannel } from "./dsh-release-identity.ts";
+export type { DshReleaseChannel } from "./dsh-release-identity.ts";
 
 export interface DshValidationPolicy {
   readonly target_repository: string;
@@ -125,10 +126,7 @@ export function parseDshValidationPolicy(value: unknown): DshValidationPolicy {
   }
   const releaseChannels: readonly DshReleaseChannel[] = [
     "stable",
-    "alpha",
-    "beta",
     "rc",
-    "other_prerelease",
   ];
   const candidateChannels = value.candidate_channels;
   const automaticChannels = value.automatic_upgrade_channels;

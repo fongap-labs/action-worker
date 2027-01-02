@@ -96,6 +96,17 @@ test("only current complete immutable receipt permits candidate promotion", () =
   assert.throws(() => matchingPromotionReceipt(failed, context), /lacks current/);
 });
 
+test("a complete legacy Beta receipt still cannot promote a Beta product release", () => {
+  const doc = make();
+  const beta = lock("0.4.1-beta.1", commit, "e");
+  const betaRecord = doc.dsh_upstream.candidates[record.candidate_key]!;
+  betaRecord.version = "0.4.1-beta.1";
+  betaRecord.tag = "dsh-v0.4.1-beta.1";
+  betaRecord.promotion_receipt = { ...receipt, candidate_lock_digest: digest(beta) };
+  doc.dsh_upstream.observed_tags["a".repeat(64)]!.tag = betaRecord.tag;
+  assert.throws(() => matchingPromotionReceipt(doc, { ...context, candidateLock: beta }), /stable or RC/u);
+});
+
 const officialFetch = (version: string, bytes: string): typeof fetch => {
   const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
   const tarball = `https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${version}.tgz`;

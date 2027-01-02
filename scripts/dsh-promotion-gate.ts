@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { isJsonRecord } from "./github-api.ts";
 import { assertDshCandidateScope, assertDshRuntimeInputData, readReviewedDshPatchSet } from "./dsh-candidate-scope.ts";
 import { resolveDshNpmArtifact } from "./dsh-npm-artifact.ts";
+import { isDshProductRelease, isPublishedDshRelease } from "./dsh-release-identity.ts";
 import { createGithubContentsTransport, deriveStateLedgerKeyFromStatusKeyring,
   StateLedgerStore, STATE_LEDGER_BRANCH, type StateLedgerDocument, type DshPromotionReceipt } from "./state-ledger.ts";
 import { CliError, handleError, isMain, runCommand, runText } from "./runtime-command.ts";
@@ -36,6 +37,10 @@ export function matchingPromotionReceipt(document: StateLedgerDocument, context:
     throw new CliError("DSH upgrade must pin a new version and verified artifact digest.", 65);
   }
   const engine = value.engine;
+  if (typeof engine.version !== "string" || !isDshProductRelease(engine.version) ||
+      engine.ref !== `dsh-v${engine.version}`) {
+    throw new CliError("DSH product upgrades require stable or RC releases.", 65);
+  }
   const matches = Object.values(document.dsh_upstream.candidates).filter(item =>
     item.target_repository === "fongap-labs/delta" && item.target_branch === "main" &&
     item.upstream_repository === "deepseek-ai/deepseek-harness" &&
@@ -183,6 +188,9 @@ async function main(): Promise<void> {
   }
   const lock = JSON.parse(candidateLock);
   await assertCurrentDshTag(lock.engine.ref, lock.engine.commit);
+  if (correction === null && !await isPublishedDshRelease(lock.engine.ref, lock.engine.version)) {
+    throw new CliError("DSH official release is unpublished, withdrawn, or channel-mismatched.", 65);
+  }
   console.log(correction !== null
     ? "DSH official npm artifact correction, current lock and tag verified."
     : "DSH immutable L1-L3 promotion receipt, current lock, tag and tree verified.");

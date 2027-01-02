@@ -77,6 +77,22 @@ test("durable discovery records candidates once and leaves unchanged scans untou
   assert.equal(second, first);
 });
 
+test("publication delay does not permanently block the same release or erase unrelated review", () => {
+  const [ready] = assessments([release()]);
+  const waiting = { ...ready!, status: "REVIEW_REQUIRED" as const,
+    reason: "OFFICIAL_RELEASE_NOT_PUBLISHED", channel_allows_automatic_upgrade: false };
+  const pending = recordDshDiscovery(empty(), policy, [waiting], now);
+  const key = ready!.candidate_key;
+  assert.equal(pending.dsh_upstream.candidates[key]?.status, "REVIEW_REQUIRED");
+  const later = "2026-12-23T13:00:00.000Z";
+  const published = recordDshDiscovery(pending, policy, [ready!], later);
+  assert.equal(published.dsh_upstream.candidates[key]?.status, "DISCOVERED");
+  assert.equal(published.dsh_upstream.candidates[key]?.first_seen_at, now);
+  pending.dsh_upstream.candidates[key]!.reason = "MANUAL_REVIEW_REQUIRED";
+  assert.equal(recordDshDiscovery(pending, policy, [waiting], later), pending);
+  assert.equal(recordDshDiscovery(pending, policy, [ready!], later), pending);
+});
+
 test("a moved upstream tag persists its original SHA and review requirement", () => {
   const originalAssessment = assessments([release(sha("a"))]);
   const first = recordDshDiscovery(empty(), policy, originalAssessment, now);

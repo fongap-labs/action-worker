@@ -5,8 +5,10 @@ import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 import {
   assessDshCandidates,
+  classifyDshReleaseChannel,
   compareDshVersions,
   discoverDshUpstreamCandidates,
+  isPublishedDshRelease,
   parseDshTagRefs,
   upstreamGitCommitReader,
   type DshReleaseTag,
@@ -53,7 +55,7 @@ test("tag parsing keeps the annotated tag's peeled commit and ignores other pref
   ]);
 });
 
-test("L0 returns all stable, Beta and RC candidates without selecting one", () => {
+test("L0 observes all tags but admits only stable and RC product candidates", () => {
   const baseline = { version: "0.2.3-alpha.2", commit_sha: sha("a") };
   const tags = [
     candidate("dsh-v0.3.0-rc.4", "0.3.0-rc.4", "rc", sha("b")),
@@ -65,16 +67,30 @@ test("L0 returns all stable, Beta and RC candidates without selecting one", () =
   assert.deepEqual(result.map(({ tag, status }) => [tag, status]), [
     ["dsh-v0.3.0", "CANDIDATE"],
     ["dsh-v0.3.0-rc.4", "CANDIDATE"],
-    ["dsh-v0.3.0-beta.2", "CANDIDATE"],
+    ["dsh-v0.3.0-beta.2", "REVIEW_REQUIRED"],
     ["dsh-v0.3.0-alpha.5", "REVIEW_REQUIRED"],
   ]);
   assert.deepEqual(result.map(({ channel_allows_automatic_upgrade }) => channel_allows_automatic_upgrade), [
     true,
     true,
-    true,
+    false,
     false,
   ]);
   assert.equal(new Set(result.map(({ candidate_key }) => candidate_key)).size, result.length);
+});
+
+test("mixed labels and forged channel metadata cannot admit preview builds", () => {
+  assert.equal(classifyDshReleaseChannel("0.4.1-alpha.rc"), "alpha");
+  assert.equal(classifyDshReleaseChannel("0.4.1-rc.beta"), "other_prerelease");
+  assert.equal(classifyDshReleaseChannel("0.4.1-rc.01"), null);
+  const result = assessDshCandidates(policy, { version: "0.4.0-rc.2", commit_sha: sha("a") }, [
+    candidate("dsh-v0.4.1-beta.1", "0.4.1-beta.1", "rc", sha("b")),
+    candidate("dsh-v0.4.1-alpha.2", "0.4.1-alpha.2", "alpha", sha("c")),
+    candidate("dsh-v0.4.1-rc.beta", "0.4.1-rc.beta", "other_prerelease", sha("d")),
+    candidate("dsh-v0.4.1-rc.1", "0.4.1-rc.1", "rc", sha("e")),
+  ]);
+  assert.deepEqual(result.filter(item => item.status === "CANDIDATE").map(item => item.version), ["0.4.1-rc.1"]);
+  assert.equal(result.find(item => item.version === "0.4.1-beta.1")?.reason, "TAG_VERSION_OR_COMMIT_INVALID");
 });
 
 test("same and older versions are not automatic upgrades", () => {
@@ -163,6 +179,7 @@ test("L0 reads the exact Delta Custom lock and reports its content digest", asyn
     },
     {
       listTags: async () => [candidate("dsh-v0.3.0-rc.1", "0.3.0-rc.1", "rc", sha("9"))],
+      isPublishedRelease: async () => true,
     }
   );
   assert.deepEqual(calls, [
@@ -179,6 +196,26 @@ test("L0 reads the exact Delta Custom lock and reports its content digest", asyn
   );
   assert.equal(result.tag_history_available, false);
   assert.equal(result.candidates[0]?.status, "CANDIDATE");
+});
+
+test("only actually published upstream releases with matching channel pass admission", async () => {
+  const version = "0.4.1-rc.1";
+  const tag = "dsh-v" + version;
+  const valid = { tag_name: tag, draft: false, prerelease: true, published_at: "2026-12-23T00:00:00Z" };
+  const fetchRelease = (data: unknown): typeof fetch => async (url, options) => {
+    assert.equal(String(url), "https://api.github.com/repos/deepseek-ai/deepseek-harness/releases/tags/" + tag);
+    assert.equal(new Headers(options?.headers).has("authorization"), false);
+    return Response.json(data);
+  };
+  assert.equal(await isPublishedDshRelease(tag, version, fetchRelease(valid)), true);
+  for (const data of [{ ...valid, draft: true }, { ...valid, prerelease: false }, { ...valid, tag_name: "other" }, { ...valid, published_at: null }]) {
+    assert.equal(await isPublishedDshRelease(tag, version, fetchRelease(data)), false);
+  }
+  assert.equal(await isPublishedDshRelease(tag, version, async () => new Response(null, { status: 404 })), false);
+  await assert.rejects(isPublishedDshRelease(tag, version, async () => new Response(null, { status: 503 })), /HTTP 503/u);
+  assert.equal(await isPublishedDshRelease("dsh-v0.4.1-beta.1", "0.4.1-beta.1", async () => {
+    throw new Error("must not request beta");
+  }), false);
 });
 
 test("a DSH tag resolving to a non-commit object requires review", async () => {
@@ -208,6 +245,7 @@ test("a DSH tag resolving to a non-commit object requires review", async () => {
     },
     {
       listTags: async () => [candidate("dsh-v0.3.0-rc.1", "0.3.0-rc.1", "rc", sha("9"))],
+      isPublishedRelease: async () => true,
     }
   );
   assert.equal(result.candidates[0]?.status, "REVIEW_REQUIRED");

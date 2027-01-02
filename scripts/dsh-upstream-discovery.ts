@@ -32,18 +32,12 @@ import {
   recordDshDiscovery,
 } from "./dsh-upstream-state.ts";
 import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
+import { parseSemver, compareDshVersions, classifyDshReleaseChannel, isDshProductRelease, isPublishedDshRelease } from "./dsh-release-identity.ts";
+export { compareDshVersions, classifyDshReleaseChannel, isDshProductRelease, isPublishedDshRelease } from "./dsh-release-identity.ts";
 
 const shaPattern = /^[0-9a-f]{40}$/u;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
-const semverPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 const maxTagRefs = 10_000;
-
-type Semver = {
-  major: number;
-  minor: number;
-  patch: number;
-  prerelease: string[];
-};
 
 export type DshReleaseTag = {
   tag: string;
@@ -91,65 +85,6 @@ export type DshDiscoveryResult = {
   tag_history_available: boolean;
   candidates: DshCandidateAssessment[];
 };
-
-function parseSemver(value: string): Semver | undefined {
-  const match = semverPattern.exec(value);
-  if (!match) return undefined;
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-    prerelease: match[4]?.split(".") ?? [],
-  };
-}
-
-function compareIdentifier(left: string, right: string): number {
-  const leftNumeric = /^(0|[1-9]\d*)$/u.test(left);
-  const rightNumeric = /^(0|[1-9]\d*)$/u.test(right);
-  if (leftNumeric && rightNumeric) {
-    const a = BigInt(left);
-    const b = BigInt(right);
-    return a === b ? 0 : a < b ? -1 : 1;
-  }
-  if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
-  return left === right ? 0 : left < right ? -1 : 1;
-}
-
-/** SemVer ordering for the official DSH tags we admit; build metadata is ignored. */
-export function compareDshVersions(left: string, right: string): number {
-  const a = parseSemver(left);
-  const b = parseSemver(right);
-  if (!a || !b) throw new CliError("DSH version is not valid SemVer.", 65);
-  for (const [leftPart, rightPart] of [
-    [a.major, b.major],
-    [a.minor, b.minor],
-    [a.patch, b.patch],
-  ] as const) {
-    if (leftPart !== rightPart) return leftPart < rightPart ? -1 : 1;
-  }
-  if (a.prerelease.length === 0 || b.prerelease.length === 0) {
-    if (a.prerelease.length === b.prerelease.length) return 0;
-    return a.prerelease.length === 0 ? 1 : -1;
-  }
-  const common = Math.min(a.prerelease.length, b.prerelease.length);
-  for (let index = 0; index < common; index += 1) {
-    const compared = compareIdentifier(a.prerelease[index]!, b.prerelease[index]!);
-    if (compared !== 0) return compared;
-  }
-  if (a.prerelease.length === b.prerelease.length) return 0;
-  return a.prerelease.length < b.prerelease.length ? -1 : 1;
-}
-
-function releaseChannel(version: string): DshReleaseChannel {
-  const parsed = parseSemver(version);
-  if (!parsed) throw new CliError("DSH release tag version is not valid SemVer.", 65);
-  if (parsed.prerelease.length === 0) return "stable";
-  const labels = parsed.prerelease.map((value) => value.toLowerCase());
-  if (labels.some((value) => value === "rc" || value.startsWith("rc-"))) return "rc";
-  if (labels.some((value) => value === "beta" || value.startsWith("beta-"))) return "beta";
-  if (labels.some((value) => value === "alpha" || value.startsWith("alpha-"))) return "alpha";
-  return "other_prerelease";
-}
 
 function identityKey(identity: DshCandidateIdentity): string {
   return [
@@ -211,7 +146,7 @@ export function parseDshTagRefs(output: string, prefix: string): DshReleaseTag[]
       if (!shaPattern.test(commitSha)) {
         throw new CliError(`DSH upstream tag has no valid commit: ${tag}.`, 65);
       }
-      return { tag, version, channel: releaseChannel(version), commit_sha: commitSha };
+      return { tag, version, channel: classifyDshReleaseChannel(version), commit_sha: commitSha };
     })
     .sort((a, b) => {
       const aVersion = parseSemver(a.version);
@@ -269,7 +204,8 @@ export function assessDshCandidates(
       commit_sha: tag.commit_sha,
     };
     const candidateKey = stableCandidateKey(identity);
-    if (!tag.channel || !parseSemver(tag.version) || !shaPattern.test(tag.commit_sha)) {
+    if (!tag.channel || tag.channel !== classifyDshReleaseChannel(tag.version) ||
+        tag.tag !== policy.release_tag_prefix + tag.version || !shaPattern.test(tag.commit_sha)) {
       return {
         ...identity,
         candidate_key: candidateKey,
@@ -330,7 +266,7 @@ export function assessDshCandidates(
         channel_allows_automatic_upgrade: false,
       };
     }
-    if (!policy.candidate_channels.includes(tag.channel)) {
+    if (!isDshProductRelease(tag.version) || !policy.candidate_channels.includes(tag.channel)) {
       return {
         ...identity,
         candidate_key: candidateKey,
@@ -479,6 +415,7 @@ export async function discoverDshUpstreamCandidates(
     previousTags?: readonly DshTagObservation[];
     rejectedCandidates?: readonly DshCandidateRejection[];
     upstreamReader?: Pick<GithubReader, "get">;
+    isPublishedRelease?: typeof isPublishedDshRelease;
   } = {}
 ): Promise<DshDiscoveryResult> {
   validatePolicy(policy);
@@ -493,6 +430,12 @@ export async function discoverDshUpstreamCandidates(
   );
   for (const candidate of candidates) {
     if (candidate.status !== "CANDIDATE") continue;
+    if (!await (dependencies.isPublishedRelease ?? isPublishedDshRelease)(candidate.tag, candidate.version)) {
+      candidate.status = "REVIEW_REQUIRED";
+      candidate.reason = "OFFICIAL_RELEASE_NOT_PUBLISHED";
+      candidate.channel_allows_automatic_upgrade = false;
+      continue;
+    }
     let upstreamCommit: unknown;
     try {
       upstreamCommit = await (dependencies.upstreamReader ?? reader).get(
