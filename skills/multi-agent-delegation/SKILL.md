@@ -1,19 +1,17 @@
 ---
 name: multi-agent-delegation
-description: 子 Agent 委派规则：限定任务、明确文件归属、划分信任边界并由协调者复核。
+description: Bound delegated tasks, assign file ownership and preserve coordinator verification and trust boundaries.
 domain: coding
 operations: [task]
 ---
 
-# 多 Agent 委派
+# Delegate to agents
 
-只有环境支持子 Agent，且委派能实质改善任务效率时才使用。
+Apply only when delegation is authorized by the current task/environment, available and materially useful. Default to no delegation or the smallest useful team. This skill alone grants no delegation or credential authority.
 
-默认不委派，或只组建最小且有用的团队。
+## 1. Bounded brief
 
-## 1. 明确有限任务
-
-每个委派单元都必须收到下列完整简报，且每个字段都要填写：
+Fill every field for each unit:
 
 ```text
 Goal:
@@ -24,47 +22,18 @@ Verification:
 Stopping bound:
 ```
 
-## 2. 文件归属与任务顺序
+## 2. Ownership and dependencies
 
-- 两个 Agent 不得并发修改同一文件。
-- 共享或基础文件只能有一个负责人。
-- 生产者/消费者、Schema/API、迁移/运行时或其他基础依赖尚未明确时，不要并行处理依赖双方。先明确共享合同。
-- 不要让多个 Agent 对同一区域进行宽泛探索。
-- 为每个 Agent 分配聚焦且不重叠的问题或任务。
+Two agents must not edit the same file concurrently. Assign one owner to shared/foundational files. Establish producer/consumer, schema/API and migration/runtime contracts before parallelizing dependents. Give focused, nonoverlapping tasks rather than broad duplicate exploration.
 
-## 3. 返还协调控制权
+Return control to the coordinator when scope expands, the stopping bound is reached, the same failed approach repeats or an architecture decision is required.
 
-子 Agent 遇到以下任一情况时，应将控制权交还协调者：
+## 3. Trust boundaries
 
-- 超出任务范围；
-- 达到停止界限；
-- 重复同一失败方法（参见 `agent-execution` 的防循环规则）；
-- 需要作出架构级决定。
+GitHub metadata, planning, triage, reviews and gate-evidence evaluation belong to trusted control code. Use only the existing narrowly scoped credentials actually required and authorized; reading metadata does not authorize secret access.
 
-## 4. 信任边界
+Untrusted checkout, build, test and validation belong in the declared sandbox; never provide central secrets. Do not execute untrusted PR code in control or move sandbox work into it. Delegation cannot expand the coordinator's permissions or secret scope.
 
-每个委派单元都遵循 `AGENTS.md` 中的信任边界：
+## 4. Coordinator verification
 
-```text
-若单元读取 GitHub 元数据、规划、分诊、审查、评估 CI 证据或评估门禁：
-  → control domain；可使用中央密钥
-若单元检出不可信变更，或构建、测试、验证该变更：
-  → sandbox；不得提供中央密钥
-```
-
-- 子 Agent 不得把 sandbox 工作转移到 control domain。
-- 子 Agent 不得在 control domain 执行不可信 Pull Request 代码。
-- 委派不得扩大协调者拥有的权限或密钥范围。
-
-## 5. 协调者验证
-
-协调者无需重复子 Agent 的每一项窄范围检查，但必须：
-
-1. 核验合并后的差异；
-2. 运行仓库要求的最终集成或项目级门禁。
-
-子 Agent 的报告不能证明门禁已通过。
-
-## 6. 如实报告
-
-不要编造环境未提供的委派指标、公平性统计或历史调用次数。
+The coordinator need not repeat every narrow check, but must inspect the integrated diff and run required final integration/project gates. An agent report is not proof that a gate passed. Report only actual tool-provided delegation metrics, never invented counts or histories.

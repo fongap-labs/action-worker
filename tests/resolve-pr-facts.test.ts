@@ -199,6 +199,9 @@ test("direct PR facts defer only an exact live public managed DSH draft", async 
     });
   }
   assert.equal((await facts(pull)).waitingDshNativeValidation, true);
+  assert.equal((await facts(pull)).authorLogin, "fongap-ops[bot]");
+  assert.equal((await facts(pull)).authorType, "Bot");
+  assert.equal((await facts({ ...pull, user: { login: "dependabot[bot]", type: "Bot" } })).authorLogin, "dependabot[bot]");
   assert.equal((await facts(pull, "c".repeat(40))).waitingDshNativeValidation, false);
   assert.equal((await facts({...pull, draft: false})).waitingDshNativeValidation, false);
   assert.equal((await facts({...pull, head: {...pull.head, ref: "fix/ordinary"}})).waitingDshNativeValidation, false);

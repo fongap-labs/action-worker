@@ -197,8 +197,14 @@ test("PR governance keeps advisory AI review outside the deterministic gate path
   assert.match(governance, /aw-engine" validate-change-record/);
   assert.match(writing?.run ?? "", /validate-pr-writing/);
   assert.equal(writing?.env?.PR_BODY_PATH, "${{ steps.resolved.outputs.body_path }}");
+  assert.equal(writing?.env?.PR_AUTHOR_LOGIN, "${{ steps.resolved.outputs.author_login }}");
+  assert.equal(writing?.env?.PR_AUTHOR_TYPE, "${{ steps.resolved.outputs.author_type }}");
+  assert.match(writing?.run ?? "", /--author "\$PR_AUTHOR_LOGIN" "\$PR_AUTHOR_TYPE"/);
   assert.match(selfWriting?.run ?? "", /validate-pr-writing/);
   assert.equal(selfWriting?.env?.PR_BODY, "${{ github.event.pull_request.body }}");
+  assert.equal(selfWriting?.env?.PR_AUTHOR_LOGIN, "${{ github.event.pull_request.user.login }}");
+  assert.equal(selfWriting?.env?.PR_AUTHOR_TYPE, "${{ github.event.pull_request.user.type }}");
+  assert.match(selfWriting?.run ?? "", /--author "\$PR_AUTHOR_LOGIN" "\$PR_AUTHOR_TYPE"/);
   assert.equal(governance.includes("dispatch-pr-review.ts"), false);
   assert.equal(governance.includes("run-pr-review"), false);
   assert.ok(governance.includes('AI_REVIEW_STATE: ""'));

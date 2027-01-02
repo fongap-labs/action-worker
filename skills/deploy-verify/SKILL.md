@@ -1,90 +1,32 @@
 ---
 name: deploy-verify
-description: 部署前后核验源码身份、Main Write Guard、环境门禁、健康检查和回滚准备。
+description: Verify immutable source, Main Write Guard, environment, health and rollback for deployments.
 domain: coding
 operations: [deploy]
 ---
 
-# 验证部署
+# Verify deployments
 
-执行部署前后使用本技能。
+Use before and after an authorized deployment. `change-impact` handles impact; this skill handles deployment evidence.
 
-本技能对应部署生命周期中的 `release-verify`。`change-impact` 分析影响范围；本技能核验部署本身。
+## 1. Source and request
 
-## 1. 核验源码身份
+Verify repository, immutable source SHA, successful Main Write Guard and required CI bound to that exact SHA. Merely being on the default branch is insufficient. See `docs/07_MAIN_WRITE_GUARD.md` at its actual repository location.
 
-确认：
+Verify `.github/deploy.json` or the declared equivalent matches environment, product and trigger. Product manifests must not introduce secret values, runner labels or bypass flags. Follow the declared environment promotion order.
 
-- 源码仓库；
-- 不可变源码 SHA；
-- 绑定该 SHA 的 Main Write Guard 成功结果；
-- 针对该 SHA 的必需 CI 证据。
+## 2. Execution and health
 
-仅证明某个 SHA 存在于 `main` 上并不足够。只有绑定确切 SHA 的 Main Write Guard 结果才能授权部署。参见 `07_MAIN_WRITE_GUARD.md`。
+Run the project deployment script at the verified SHA using the existing authorized path. Check exit status and unintended side effects outside the declared environment. Then run declared health checks, verify expected endpoints and error thresholds. Missing health checks are a finding; script exit zero alone is not healthy deployment evidence.
 
-## 2. 核验部署清单和环境
+## 3. Rollback readiness
 
-验证：
+Before declaring completion, confirm a clear rollback path, access to previous artifacts/commit and an executable documented procedure. Record unavailable rollback as a risk before claiming success.
 
-- 部署清单（`.github/deploy.json` 或等效文件）与预期环境一致；
-- 环境名称、产品和触发方式与派发请求一致；
-- 清单未声明密钥、Runner 标签或绕过开关；
-- 遵循环境升级顺序（例如先 staging 再 production）。
+For partial failure, follow the authorized rollback contract and preserve evidence. Do not leave a partial deployment presented as successful. If rollback cannot safely execute or needs unavailable authority, report the failed deployment and exact blocker immediately; do not conceal failure pending recovery. Record source/script/runner/network/environment as the responsible layer.
 
-## 3. 核验项目部署脚本
+## 4. Cross-repository boundary and completion
 
-确认：
+Verify both source and target contracts. The source provides immutable identity and manifest; only verified source is admitted to the target. The target must not become the source of deployment logic.
 
-- 项目部署脚本使用不可变源码 SHA 执行；
-- 脚本退出状态符合预期；
-- 声明环境之外没有意外副作用。
-
-## 4. 核验健康检查
-
-部署脚本完成后：
-
-- 运行项目声明的健康检查；
-- 确认服务在预期 endpoint 响应；
-- 确认错误率没有超过项目阈值；
-- 项目未声明健康检查时，将其记录为发现。
-
-部署脚本成功退出本身不足以证明部署健康。
-
-## 5. 核验回滚准备
-
-宣布部署完成前：
-
-- 确认回滚路径存在且明确；
-- 确认能访问上一版本产物或提交；
-- 确认回滚脚本或流程已记录且可执行。
-
-无法回滚时，应在宣布成功前将其记录为风险。
-
-## 6. 处理失败
-
-部署已部分创建状态时：
-
-- 遵循项目回滚合同；
-- 宣布失败前先执行回滚；
-- 不要让生产环境停留在半部署状态；
-- 记录故障层级（源码、脚本、Runner、网络或环境）。
-
-## 7. 跨仓库部署
-
-源码仓库与部署目标不同时：
-
-- 核验合同双方；
-- 源码仓库提供不可变 SHA 和部署清单；
-- 只有通过源码核验后，部署目标才接收部署；
-- 部署目标不得成为部署逻辑的来源。
-
-## 8. 完成标准
-
-满足以下条件后，部署才算已验证：
-
-- 源码 SHA 有 Main Write Guard 成功结果；
-- 部署清单与环境符合派发请求；
-- 项目部署脚本成功执行；
-- 健康检查通过；
-- 已确认回滚准备，或已将风险记录在案；
-- 没有遗留半部署状态。
+Verified completion requires exact-SHA guard/CI, matching manifest/environment, successful script and health checks, known rollback readiness/risk and no unaccounted partial state. This skill does not itself authorize a deployment or rollback.

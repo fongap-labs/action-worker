@@ -490,12 +490,16 @@ fn change_record_command(args: &[String]) -> Result<(), String> {
 }
 
 fn pr_writing_command(args: &[String]) -> Result<(), String> {
-    if args.len() != 6 {
-        return Err(
-            "Usage: aw-engine validate-pr-writing <title> <body-file> <base> <head> <root> <policy-dir>"
-                .to_string(),
-        );
-    }
+    let (author_login, author_type) = match args.len() {
+        6 => ("", ""),
+        9 if args[6] == "--author" => (args[7].as_str(), args[8].as_str()),
+        _ => {
+            return Err(
+                "Usage: aw-engine validate-pr-writing <title> <body-file> <base> <head> <root> <policy-dir> [--author <login> <type>]"
+                    .to_string(),
+            );
+        }
+    };
     let body = read_to_string(&args[1]).map_err(|_| "PR body snapshot is unavailable.".to_string())?;
     validate_pr_writing(
         &args[0],
@@ -504,6 +508,8 @@ fn pr_writing_command(args: &[String]) -> Result<(), String> {
         &args[3],
         std::path::Path::new(&args[4]),
         std::path::Path::new(&args[5]),
+        author_login,
+        author_type,
     )
 }
 

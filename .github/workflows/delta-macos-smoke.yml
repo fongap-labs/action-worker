@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "tests/packs/delta/browser-use-smoke.mjs"
+      - "tests/packs/delta/performance-smoke.mjs"
       - ".github/workflows/delta-macos-smoke.yml"
       - "package.json"
       - "package-lock.json"
@@ -13,6 +14,7 @@ on:
     branches: [main]
     paths:
       - "tests/packs/delta/browser-use-smoke.mjs"
+      - "tests/packs/delta/performance-smoke.mjs"
       - ".github/workflows/delta-macos-smoke.yml"
 
 permissions:
@@ -50,9 +52,9 @@ jobs:
             echo "SKIPPED_NO_PRODUCT: Delta desktop source and its test entry points are absent; product acceptance remains BLOCKED." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ ! -f package.json || ! -f pnpm-lock.yaml ]] ||
-             ! jq -e '.scripts["build:lib:host"] | type == "string" and length > 0' package.json >/dev/null ||
-             ! jq -e '.scripts["build:desktop"] | type == "string" and length > 0' package.json >/dev/null; then
+          if [[ ! -f package.json || ! -f pnpm-lock.yaml ||
+                ! -f apps/desktop/package.json || ! -f apps/desktop/pnpm-lock.yaml ]] ||
+             ! jq -e '.scripts["build:product-types"] | type == "string" and length > 0' package.json >/dev/null; then
             echo "::error::Delta product is present but required desktop smoke entry points are incomplete; update the smoke contract."
             exit 65
           fi
@@ -115,15 +117,15 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
           echo "Delta source revision: $(git rev-parse --short=12 HEAD)"
           test "$(pnpm --version)" = "$PNPM_VERSION"
-          pnpm install --frozen-lockfile
 
-      - name: Build Delta Host and desktop
+      - name: Install frozen Delta dependencies and build product
         shell: bash
         working-directory: delta
         run: |
           set -Eeuo pipefail
-          pnpm run build:lib:host
-          pnpm run build:desktop
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --dir apps/desktop install --frozen-lockfile --ignore-scripts
+          pnpm run build:product-types
 
       - name: Collect trusted performance baseline sample
         shell: bash
