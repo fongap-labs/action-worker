@@ -148,6 +148,35 @@ fn current_status_has_failure(
         )
 }
 
+// A failure continuation reports a signed terminal verdict; it is not a
+// request to restart CI. Bind it to the current status and its producing run.
+fn is_current_failure_continuation(
+    inputs: &DispatchInputs,
+    response: &Value,
+    context: &str,
+    control_repository: &str,
+    authority: &StatusAuthority,
+) -> bool {
+    let Some(status) = latest_ci_status(response, context) else {
+        return false;
+    };
+    let Some(run_id) = status
+        .get("target_url")
+        .and_then(Value::as_str)
+        .and_then(|url| crate::ci_evidence::trusted_control_run_id(url, control_repository))
+    else {
+        return false;
+    };
+    inputs.request_id == format!("ci-fail-{run_id}")
+        && current_status_has_failure(
+            response,
+            &inputs.repository,
+            &inputs.head_sha,
+            context,
+            authority,
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_dispatch_central_ci(
     inputs: &DispatchInputs,
@@ -287,6 +316,21 @@ pub fn run_dispatch_central_ci(
             ),
         });
     }
+    if is_current_failure_continuation(
+        inputs,
+        &current_status,
+        &context,
+        control_repository,
+        authority,
+    ) {
+        return Ok(DispatchOutcome {
+            deferred: false,
+            message: format!(
+                "Central CI failure continuation will collect the signed verdict without redispatch: {}@{}",
+                inputs.repository, inputs.head_sha
+            ),
+        });
+    }
     let stale = has_stale_ci_evidence_failure(
         &current_status,
         reader,
@@ -417,6 +461,74 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn failure_continuation_only_collects_the_current_signed_failure() {
+        use crate::status::{parse_status_signing_keys, CommitStatus, Migration};
+        use base64::Engine;
+
+        let control = "fongap-labs/action-worker";
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let keyring = parse_status_signing_keys(
+            &json!({"schema_version": 1, "active": "test", "keys": {"test": key}, "legacy_tokens": []})
+                .to_string(),
+        )
+        .unwrap();
+        let migration = Migration::from_policy(&json!({
+            "schema_version": 1, "recorded_before": "2020-01-01T00:00:00Z", "fingerprints": []
+        }))
+        .unwrap();
+        let authority = StatusAuthority::new(migration, keyring);
+        let context = "main CI Evidence";
+        let mut inputs = DispatchInputs {
+            repository: "fongap-labs/example".to_string(),
+            pr_number: 7,
+            request_id: "ci-fail-42".to_string(),
+            head_sha: "a".repeat(40),
+            run_url: format!("https://github.com/{control}/actions/runs/43"),
+            policy_path: "policies/execution.json".to_string(),
+            target_branch: "main".to_string(),
+        };
+        let mut fact = CommitStatus {
+            repository: inputs.repository.clone(),
+            sha: inputs.head_sha.clone(),
+            state: "failure".to_string(),
+            context: context.to_string(),
+            description: format!("N:{}", "b".repeat(62)),
+            target_url: format!("https://github.com/{control}/actions/runs/42"),
+        };
+        let response = |fact: &CommitStatus| json!({"statuses": [{
+            "context": fact.context, "state": fact.state,
+            "description": authority.sign(fact, "1").unwrap(), "target_url": fact.target_url,
+            "created_at": "2027-01-02T04:45:00Z"
+        }]});
+        let matches = |inputs: &DispatchInputs, facts: &Value| {
+            is_current_failure_continuation(inputs, facts, context, control, &authority)
+        };
+        assert!(matches(&inputs, &response(&fact)));
+        // Genuine transient failures remain eligible through the ordinary retry budget,
+        // not through their notification event.
+        fact.description = format!("R0:{}", "c".repeat(62));
+        assert!(matches(&inputs, &response(&fact)));
+        inputs.request_id = "ci-fail-41".to_string();
+        assert!(!matches(&inputs, &response(&fact)));
+        inputs.request_id = "intake-current-head".to_string();
+        assert!(!matches(&inputs, &response(&fact)));
+        inputs.request_id = "ci-fail-42".to_string();
+        let mut unsigned = response(&fact);
+        unsigned["statuses"][0]["description"] = json!(fact.description);
+        assert!(!matches(&inputs, &unsigned));
+        fact.state = "success".to_string();
+        assert!(!matches(&inputs, &response(&fact)));
+        fact.state = "pending".to_string();
+        assert!(!matches(&inputs, &response(&fact)));
+        fact.state = "failure".to_string();
+        fact.sha = "d".repeat(40);
+        assert!(!matches(&inputs, &response(&fact)));
+        fact.sha = inputs.head_sha.clone();
+        fact.target_url = "https://github.com/other/control/actions/runs/42".to_string();
+        assert!(!matches(&inputs, &response(&fact)));
     }
 
     #[test]
