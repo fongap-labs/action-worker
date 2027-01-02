@@ -1954,6 +1954,50 @@
       "context_sha256": [
         "a067dbd13c4ba0d365ebb6917bfcd9515a58c521a13d82c54c0a950a8f48287c"
       ]
+    },
+    {
+      "rule": "privacy-email-address",
+      "source": "AdFilter public rule contexts",
+      "distribution_sha256": "8cad3f1b260899066d99e284dd8d675520a1b104c6d71a2f70fb6a6d48ae1ab6",
+      "content_sha256": "8cad3f1b260899066d99e284dd8d675520a1b104c6d71a2f70fb6a6d48ae1ab6",
+      "reason": "Reviewed public AdBlock rules: email selectors and website URL home paths; exact contexts scoped to the verified data, never general privacy suppression.",
+      "context_sha256": [
+        "52eeb37e31003bbe2032a074894d7b8cce668c6d1766388aed93bb6a18b1a318",
+        "59c794779edf853bfe5b830b5ad2f3f98dd3a1a1fe562afba50f08003caa17ef",
+        "8c5aa4063df26b0cfd44be5fa0f93df2d1764b45b9a43b7aba6a7ba2c45966a8",
+        "e0d2bbbcccf7ce5d2b6749ebb34591008d1f845335bb30f1a776157caf604eb5"
+      ]
+    },
+    {
+      "rule": "privacy-unix-home-path",
+      "source": "AdFilter public rule contexts",
+      "distribution_sha256": "8cad3f1b260899066d99e284dd8d675520a1b104c6d71a2f70fb6a6d48ae1ab6",
+      "content_sha256": "8cad3f1b260899066d99e284dd8d675520a1b104c6d71a2f70fb6a6d48ae1ab6",
+      "reason": "Reviewed public AdBlock rules: email selectors and website URL home paths; exact contexts scoped to the verified data, never general privacy suppression.",
+      "context_sha256": [
+        "0aacc18236e0386e382b247633a7ab6fb261009f7fc180580b2404221ce75ba1",
+        "166911701317f4a0dc6a930f0ccc83c8d67f6042a6204f2440467fe3f1a19006",
+        "26db367d1894da5d4cd1877b4ccc21a9252979e957a6f568e4529a8b8ebd3a3d",
+        "2f542be6396a5401cb16759fe2bf728c91a0c22760b129d66821cb84f1705100",
+        "339b4bc26b6d7b69e4cce26f6121b0f7b559619b1691b8b18008eb796cf47a2e",
+        "33cabee4f1f0a187cd2e98484b6c828300fa24c12909c52a39e7b8ae5270f4c6",
+        "480fb4763b7f1ccd163aee5ff69d88dee59cbd5c90990bbd8b8d9ce614ecfde2",
+        "4fd458a55cabbd9777e2ca47cc6d10e3d76a919eec269b0e6f2a2a9491bce689",
+        "5329b15c54e5263f703a26cb86998e8f367a847559e44177849ed8561b57cfe9",
+        "56845d3d0c85afe52398fbc974566e46a6fd62a866cfd21552f79c1ad751ca59",
+        "5b467c44fd189aafa9a4ed59a6d2c561ee64b60409e780179547e78485b62d8a",
+        "6a24734a12b480ad38f7b723ca0c6534ed7e0e4400f8017185bea4a26bd4aca2",
+        "778a161adefdbc2c4a2fbd9326fcb3807e1d6061c8e87e5847cfbaff21da6fd7",
+        "835ad924caa3f066d691818fc6d8ba1daff098e48c846827184aea80f17c8083",
+        "845581445dbb50a77cf7bd1574b2f7002eda12cbca8bb5e06ddaf0bd7425ed4c",
+        "c09f722be881b72ae751fd3d972c233e4f4c80729534e34385bd9c1aec00a351",
+        "cda6353229d169fed7abfd09e9db910fa9e8570702e82392a9a79b6f0cacfac7",
+        "d37314f3597df677fbd6887cc1688404b64b423576669803e59cdf35f6253613",
+        "db21ba33450273cd83a54e4dd472c45d8f621afe038b2ceefd3ace4d0bd90be3",
+        "de27e94e91e685d37fb6d0307c96c1d1ef8c9726de56b1cf70f92699fcd98dab",
+        "ecefa1661b7d04186fb5083c17a2e17cfb79ffe5953442e2ad06dc8d7068c171",
+        "fdf512fc5d697a88313514d11da6bf275b4c8892a9020da5a620b311ba10b4b3"
+      ]
     }
   ],
   "privacy_allowlist": [
