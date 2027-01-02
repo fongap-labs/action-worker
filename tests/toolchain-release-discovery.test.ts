@@ -111,7 +111,7 @@ test("official release discovery is deterministic and does not auto-upgrade non-
       JSON.stringify({ tag_name: "v1.17.1", prerelease: false, draft: false }),
     ],
     ["https://registry.npmjs.org/typescript/latest", JSON.stringify({ name: "typescript", version: "7.1.0" })],
-    ["https://registry.npmjs.org/@biomejs%2fbiome/latest", JSON.stringify({ name: "@biomejs/biome", version: "2.6.9" })],
+    ["https://registry.npmjs.org/@biomejs%2fbiome/latest", JSON.stringify({ name: "@biomejs/biome", version: "2.6.12" })],
     [
       "https://static.rust-lang.org/dist/channel-rust-stable.toml",
       '[pkg.rustc]\nversion = "1.100.1 (20ddd0171 2026-11-25)"\n',
@@ -144,11 +144,11 @@ test("official release discovery is deterministic and does not auto-upgrade non-
   assert.equal(first.security_checks.find((item) => item.tool === "tool:pnpm")?.status, "clear");
   assert.equal(
     first.security_checks.find((item) => item.tool === "npm:@playwright/mcp")?.current_version,
-    "0.0.86",
+    "0.0.88",
   );
   assert.equal(
     first.security_checks.find((item) => item.tool === "npm:@types/node")?.current_version,
-    "26.6.11",
+    "26.6.12",
   );
   const nodeSecurity = first.security_checks.find((item) => item.tool === "tool:node");
   assert.equal(nodeSecurity?.status, "security_release_found");
