@@ -127,7 +127,7 @@ test("release dispatch serializes each product across repeated artifact runs", a
   const workflow = await readFile(".github/workflows/handle-release-dispatch.yml", "utf8");
   assert.match(
     workflow,
-    /group: release-\$\{\{ github\.event\.client_payload\.source_repository \}\}-\$\{\{ github\.event\.client_payload\.artifact_name \}\}/
+    /group: release-\$\{\{ github\.event\.client_payload\.source_repository \}\}-\$\{\{ github\.event\.client_payload\.source_repository == 'fongap-labs\/external-vault' && startsWith\(github\.event\.client_payload\.request_id, 'adfilter-task-'\) && 'adfilter-release' \|\| github\.event\.client_payload\.artifact_name \}\}/
   );
   assert.doesNotMatch(workflow, /group: release-[^\n]*artifact_run_id/);
   assert.match(workflow, /cancel-in-progress: false/);

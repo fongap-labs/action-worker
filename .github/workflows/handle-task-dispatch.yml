@@ -1352,6 +1352,7 @@ jobs:
           permission-contents: write
 
       - name: Publish staged artifact
+        id: publish_output
         env:
           GH_TOKEN: ${{ steps.target_app.outputs.token }}
           AW_DISPATCH_API_TOKEN: ${{ steps.control_dispatch_app.outputs.token }}
@@ -1429,6 +1430,25 @@ jobs:
               cp -an "$license_snapshot"/. "$target_dir"/
           fi
 
+          # Only the explicitly approved task can stage a public date-release
+          # manifest. All other task publications retain the existing path.
+          adfilter_release=false
+          if [ "$SOURCE_REPOSITORY" = "fongap-labs/internal-vault" ] && [ "$PROJECT" = "AdFilter" ] && \
+             [ "$TARGET_REPOSITORY" = "fongap-labs/external-vault" ] && [ "$DEST_DIR" = "output/adfilter" ]; then
+              node scripts/adfilter-release.ts prepare "$WORK_DIR/target" "$RUNNER_TEMP/adfilter-release"
+              adfilter_release=true
+          fi
+
+          record_adfilter_source() {
+              if [ "$adfilter_release" = "true" ]; then
+                  if ! [[ "$1" =~ ^[0-9a-f]{40}$ ]]; then
+                      echo "::error::AdFilter publication source SHA is invalid." >&2
+                      return 65
+                  fi
+                  printf 'adfilter_ready=true\nsource_sha=%s\n' "$1" >> "$GITHUB_OUTPUT"
+              fi
+          }
+
           # Enforce the target repository's own contracts before committing: prune the
           # oldest output periods per .github/output-retention.json and sanitize the
           # published manifest.json per .github/manifest-allowlist.json.
@@ -1446,6 +1466,7 @@ jobs:
 
           if git -C "$WORK_DIR/target" diff --cached --quiet; then
               echo "No publication changes."
+              record_adfilter_source "$target_sha"
               exit 0
           fi
 
@@ -1480,6 +1501,10 @@ jobs:
               state="$(jq -er '.state' <<< "$pr_state")"
               if [ "$state" = "MERGED" ]; then
                   echo "Published task artifact to $TARGET_REPOSITORY/$DEST_DIR via pull request #${pr_number}."
+                  if [ "$adfilter_release" = "true" ]; then
+                      merged_sha="$(gh pr view "$pr_number" --repo "$TARGET_REPOSITORY" --json mergeCommit --jq .mergeCommit.oid)"
+                      record_adfilter_source "$merged_sha"
+                  fi
                   exit 0
               fi
               if [ "$state" = "CLOSED" ]; then
@@ -1518,3 +1543,54 @@ jobs:
 
           echo "::error::Publication pull request #${pr_number} did not merge within 30 minutes." >&2
           exit 1
+
+      - name: Prepare verified AdFilter release
+        id: adfilter
+        if: steps.publish_output.outputs.adfilter_ready == 'true'
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.client_payload.repository }}
+          PROJECT: ${{ github.event.client_payload.project }}
+          TASK_SOURCE_PRIVATE: ${{ needs.validate.outputs.is_private }}
+          TARGET_REPOSITORY: ${{ steps.publication.outputs.target_repository }}
+          DEST_DIR: ${{ steps.publication.outputs.dest_dir }}
+          SOURCE_SHA: ${{ steps.publish_output.outputs.source_sha }}
+          GH_TOKEN: ${{ steps.target_app.outputs.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node scripts/adfilter-release.ts finalize "$RUNNER_TEMP/adfilter-release" "$SOURCE_SHA" "$RUNNER_TEMP/adfilter-release-dispatch.json"
+
+      - name: Enforce AdFilter release privacy gate
+        if: steps.adfilter.outputs.publish == 'true'
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.client_payload.repository }}
+          PROJECT: ${{ github.event.client_payload.project }}
+          TASK_SOURCE_PRIVATE: ${{ needs.validate.outputs.is_private }}
+          TARGET_REPOSITORY: ${{ steps.publication.outputs.target_repository }}
+          DEST_DIR: ${{ steps.publication.outputs.dest_dir }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node scripts/adfilter-release.ts privacy-policy "$RUNNER_TEMP/adfilter-release" \
+            "$GITHUB_WORKSPACE/policies/security.json" "$RUNNER_TEMP/adfilter-privacy-policy.json"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" artifact-privacy-scan \
+            "$RUNNER_TEMP/adfilter-release" "$RUNNER_TEMP/adfilter-privacy-policy.json"
+
+      - name: Upload verified AdFilter release
+        if: steps.adfilter.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adfilter-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/adfilter-release/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Dispatch verified AdFilter release
+        if: steps.adfilter.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ steps.control_dispatch_app.outputs.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" \
+            --input "$RUNNER_TEMP/adfilter-release-dispatch.json"
