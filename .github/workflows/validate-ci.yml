@@ -82,7 +82,7 @@ jobs:
           else
             : > "$RUNNER_TEMP/added-files.txt"
           fi
-          node scripts/check-repository-root.mjs . --changes "$RUNNER_TEMP/added-files.txt"
+          node scripts/check-repository-root.mjs . --changes "$RUNNER_TEMP/added-files.txt" --source-capacity
 
       - name: Detect candidate engine changes
         id: engine_changes
