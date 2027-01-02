@@ -17,6 +17,7 @@ import {
   verifyStateSnapshot,
 } from "../scripts/state-history-compact.ts";
 import { createGitRunner } from "../scripts/state-history-audit.ts";
+import { CliError } from "../scripts/runtime-command.ts";
 import {
   createEmptyLedger,
   sealStateLedger,
@@ -197,6 +198,84 @@ test("writer inventory includes every workflow and fails closed on unknown/trunc
   assert.equal(await countActiveStateWriters(read, NaN), null);
   assert.equal(await countActiveStateWriters(async () => ({ total_count: 101, workflow_runs: [] }), 42), null);
   assert.equal(await countActiveStateWriters(async () => ({ total_count: 1, workflow_runs: [{ id: "bad" }] }), 42), null);
+});
+
+test("writer inventory retries a count race as a whole and still counts the queued writer", async () => {
+  const seen: string[] = [];
+  const issues: string[] = [];
+  const waits: number[] = [];
+  const count = await countActiveStateWriters(async (status) => {
+    seen.push(status);
+    if (status === "in_progress" && seen.length === 2) {
+      return { total_count: 2, workflow_runs: [{ id: 42 }] };
+    }
+    const runs = status === "queued" ? [{ id: 7 }] : status === "in_progress" ? [{ id: 42 }] : [];
+    return { total_count: runs.length, workflow_runs: runs };
+  }, 42, {
+    onIssue: (issue) => issues.push(issue.reason),
+    wait: async (ms) => { waits.push(ms); },
+  });
+  assert.equal(count, 1);
+  assert.deepEqual(seen, ["queued", "in_progress", "queued", "in_progress", "waiting", "requested", "pending"]);
+  assert.deepEqual(issues, ["COUNT_MISMATCH"]);
+  assert.deepEqual(waits, [1000]);
+});
+
+test("persistent incomplete writer inventories remain unknown and cannot open a maintenance window", async () => {
+  let reads = 0;
+  const issues: string[] = [];
+  const count = await countActiveStateWriters(async () => {
+    reads += 1;
+    return { total_count: 1, workflow_runs: [] };
+  }, 42, { onIssue: (issue) => issues.push(issue.reason), wait: async () => {} });
+  assert.equal(count, null);
+  assert.equal(reads, 3);
+  assert.deepEqual(issues, ["COUNT_MISMATCH", "COUNT_MISMATCH", "COUNT_MISMATCH"]);
+  assert.equal(evaluateHistoryCompaction({
+    mode: "apply", now_ms: nowMs, repository_bytes: 200_000_000, history_bytes: 100_000_000,
+    last_compaction_ms: null, active_writers: count,
+  }).apply, false);
+});
+
+test("writer inventory distinguishes transient API errors from denied access without exposing error text", async () => {
+  let reads = 0;
+  const issues: unknown[] = [];
+  const count = await countActiveStateWriters(async (status) => {
+    reads += 1;
+    if (reads === 1) throw new CliError("HTTP 503 secret fixture", 75);
+    if (status === "queued") return { total_count: 1, workflow_runs: [{ id: 7 }] };
+    return { total_count: 0, workflow_runs: [] };
+  }, 42, { onIssue: (issue) => issues.push(issue), wait: async () => {} });
+  assert.equal(count, 1);
+  assert.equal(reads, 6);
+  assert.match(JSON.stringify(issues), /API_TRANSIENT/);
+  assert.doesNotMatch(JSON.stringify(issues), /secret fixture|HTTP 503/);
+  reads = 0;
+  issues.length = 0;
+  assert.equal(await countActiveStateWriters(async () => {
+    reads += 1;
+    throw new CliError("HTTP 403 secret fixture", 1);
+  }, 42, { onIssue: (issue) => issues.push(issue), wait: async () => {} }), null);
+  assert.equal(reads, 1);
+  assert.match(JSON.stringify(issues), /API_READ_FAILED/);
+  assert.doesNotMatch(JSON.stringify(issues), /secret fixture|HTTP 403/);
+});
+
+test("oversized and malformed inventories fail closed without retries", async () => {
+  for (const [response, reason] of [
+    [{ total_count: 101, workflow_runs: [] }, "PAGE_LIMIT"],
+    [{ total_count: -1, workflow_runs: [] }, "INVALID_RESPONSE"],
+    [{ total_count: 1, workflow_runs: [{ id: "bad" }] }, "INVALID_RUN_ID"],
+  ] as const) {
+    let calls = 0;
+    const issues: string[] = [];
+    assert.equal(await countActiveStateWriters(async () => {
+      calls += 1;
+      return response;
+    }, 42, { onIssue: (issue) => issues.push(issue.reason), wait: async () => {} }), null);
+    assert.equal(calls, 1);
+    assert.deepEqual(issues, [reason]);
+  }
 });
 
 test("recovery retention never deletes pending or legacy recovery refs", () => {
