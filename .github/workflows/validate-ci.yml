@@ -321,7 +321,7 @@ jobs:
           "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
@@ -388,7 +388,7 @@ jobs:
           "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
           cache: npm
@@ -505,7 +505,7 @@ jobs:
           "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
           cache: npm
@@ -583,7 +583,7 @@ jobs:
           "$ENGINE_PATH" resolve-runtime-versions "$GITHUB_WORKSPACE/policies/dependency-versions.json" --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
       - name: Build the disposable non-secret Docker test image
@@ -679,7 +679,7 @@ jobs:
       - name: Mint authorized inventory read token
         id: ci_inventory
         if: steps.ci_manifest_delta.outputs.required == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
           private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
@@ -813,7 +813,7 @@ jobs:
 
       - name: Setup Node for diagnostics
         if: failure()
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
