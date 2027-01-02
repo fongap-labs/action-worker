@@ -10,7 +10,8 @@ use std::process::Command;
 use serde_json::{json, Map, Value};
 
 use crate::change_record_validator::{
-    assert_chinese_body, assert_english_title, parse_title, validate_change_title,
+    assert_chinese_body, assert_english_title, is_github_dependabot, parse_title,
+    validate_change_title,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -665,10 +666,15 @@ pub fn validate_pr_writing(
     head: &str,
     root: &Path,
     policy_dir: &Path,
+    author_login: &str,
+    author_type: &str,
 ) -> Result<(), String> {
     let release = load_release_policy(&policy_dir.join("release.json"))?;
     validate_change_title(title, &release.change_types)?;
-    assert_chinese_body(body, "PR body")?;
+    let managed_dependabot = is_github_dependabot(author_login, author_type);
+    if !managed_dependabot {
+        assert_chinese_body(body, "PR body")?;
+    }
 
     let range = format!("{base}..{head}");
     let commits = git(
@@ -684,7 +690,9 @@ pub fn validate_pr_writing(
             return Err("::error::Unable to parse a PR commit message.".to_string());
         }
         validate_change_title(fields[1], &release.change_types)?;
-        assert_chinese_body(fields[2], "Commit body")?;
+        if !managed_dependabot {
+            assert_chinese_body(fields[2], "Commit body")?;
+        }
     }
     Ok(())
 }

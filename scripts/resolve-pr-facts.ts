@@ -20,6 +20,8 @@ type PullFacts = {
   headSha: string;
   title: string;
   body: string;
+  authorLogin?: string;
+  authorType?: string;
   repositoryId?: number;
   waitingDshNativeValidation?: boolean;
 };
@@ -201,6 +203,8 @@ export async function fetchPullFacts(
     headSha,
     title: getJsonString(pull, "title").replace(/[\r\n]/g, " "),
     body: getJsonString(pull, "body"),
+    authorLogin: getJsonString(pull.user, "login"),
+    authorType: getJsonString(pull.user, "type"),
     waitingDshNativeValidation: isManagedDshDraft(pull, repository, targetBranch, expectedHead),
     ...(repositoryId === undefined ? {} : { repositoryId }),
   };
@@ -218,6 +222,8 @@ async function writeFacts(facts: PullFacts): Promise<void> {
     "head_sha=" + facts.headSha,
     "title=" + facts.title,
     "body_path=" + bodyPath,
+    "author_login=" + (facts.authorLogin ?? ""),
+    "author_type=" + (facts.authorType ?? ""),
     "waiting_dsh_native_validation=" + String(facts.waitingDshNativeValidation === true),
     "repository_id=" + (facts.repositoryId === undefined ? "" : String(facts.repositoryId)),
   ]);

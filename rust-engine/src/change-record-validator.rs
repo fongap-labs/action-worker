@@ -71,6 +71,12 @@ pub fn validate_change_title(title: &str, allowed_types: &[String]) -> Result<()
     Ok(())
 }
 
+/// GitHub-managed Dependabot generates English PR and commit bodies that maintainers
+/// cannot configure in the dependency update config; only its verified Bot identity is exempt.
+pub fn is_github_dependabot(login: &str, user_type: &str) -> bool {
+    login == "dependabot[bot]" && user_type == "Bot"
+}
+
 pub fn assert_chinese_body(body: &str, label: &str) -> Result<(), String> {
     let has_han = body.chars().any(|ch| {
         matches!(
