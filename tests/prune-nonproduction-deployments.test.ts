@@ -37,7 +37,7 @@ test("deployment history pruning rejects incomplete or malformed inventory", () 
 
 test("deployment backlog is automatically retried on a low-frequency schedule without repeating daily maintenance", () => {
   const workflow = parse(readFileSync(".github/workflows/prune-stale-state.yml", "utf8")) as {
-    on: { schedule: Array<{ cron: string }> };
+    on: { push: { paths: string[] }; schedule: Array<{ cron: string }> };
     jobs: Record<string, { if?: string }>;
   };
   assert.deepEqual(workflow.on.schedule, [
@@ -46,6 +46,11 @@ test("deployment backlog is automatically retried on a low-frequency schedule wi
     // Daily guarded aw-state capacity and history maintenance.
     { cron: "23 4 * * *" },
   ]);
+  for (const script of ["scripts/state-history-audit.ts", "scripts/state-history-compact.ts"]) {
+    assert.ok(workflow.on.push.paths.includes(script), `Maintenance push is missing ${script}`);
+  }
+  assert.match(workflow.jobs["state-capacity"]?.if ?? "", /github\.event\.schedule == '23 4 \* \* \*'/);
+  assert.match(workflow.jobs["state-capacity"]?.if ?? "", /github\.event_name == 'push'.*github\.ref_name == github\.event\.repository\.default_branch/);
   assert.match(
     workflow.jobs.deployments?.if ?? "",
     /github\.event\.schedule == '17 \*\/6 \* \* \*'.*github\.ref_name == github\.event\.repository\.default_branch/

@@ -11,6 +11,8 @@ on:
       - scripts/prune-stale-branches.ts
       - scripts/prune-orphaned-runs.ts
       - scripts/prune-nonproduction-deployments.ts
+      - scripts/state-history-audit.ts
+      - scripts/state-history-compact.ts
   schedule:
     - cron: "31 5 * * *"
     # Run Deployment history pruning independently of daily maintenance.
