@@ -3,43 +3,15 @@ import { sleep } from "./lib/promise-delay-runtime.ts";
 import { GithubReader, isJsonRecord, getJsonString } from "./github-api.ts";
 import { compareDshVersions, upstreamGitCommitReader } from "./dsh-upstream-discovery.ts";
 import { readDshValidationPolicy } from "./dsh-upstream-validation.ts";
+import { commitTree, parseMirrorSnapshot, type MirrorIdentity } from "./dsh-mirror-identity.ts";
+export { parseMirrorSnapshot, type MirrorIdentity } from "./dsh-mirror-identity.ts";
 import { CliError, handleError, isMain, runText } from "./runtime-command.ts";
 
 const target = "fongap-labs/delta";
 const upstream = "deepseek-ai/deepseek-harness";
 const workflow = "dsh-engine-mirror.yml";
 const shaPattern = /^[0-9a-f]{40}$/u;
-export type MirrorIdentity = { tag: string; version: string; sha: string };
 type Reader = Pick<GithubReader, "get">;
-
-function commitTree(value: unknown, sha: string): string {
-  if (!isJsonRecord(value) || value.sha !== sha || !isJsonRecord(value.commit)) {
-    throw new CliError("DSH source commit identity is unavailable.", 65);
-  }
-  const tree = isJsonRecord(value.commit.tree) ? getJsonString(value.commit.tree, "sha") : "";
-  if (!shaPattern.test(tree)) throw new CliError("DSH commit tree is invalid.", 65);
-  return tree;
-}
-
-export function parseMirrorSnapshot(value: unknown): MirrorIdentity & { tree: string } {
-  if (!isJsonRecord(value) || !Array.isArray(value.parents) || value.parents.length !== 0 ||
-      !isJsonRecord(value.commit)) throw new CliError("DSH mirror is not a parentless snapshot.", 65);
-  const head = getJsonString(value, "sha");
-  const tree = commitTree(value, head);
-  const message = getJsonString(value.commit, "message").trim().split(/\r?\n/u);
-  const expected = ["Delta DSH engine snapshot", "", "Snapshot-Format: delta-dsh-engine-v1", `Upstream-Repository: ${upstream}`];
-  if (message.length !== 8 || expected.some((item, index) => item !== message[index])) {
-    throw new CliError("DSH mirror source mapping is invalid.", 65);
-  }
-  const version = message[5]!.startsWith("Upstream-Version: ") ? message[5]!.slice(18) : "";
-  const tag = message[4]!.startsWith("Upstream-Tag: ") ? message[4]!.slice(14) : "";
-  const sha = message[6]!.startsWith("Upstream-Commit: ") ? message[6]!.slice(17) : "";
-  if (tag !== `dsh-v${version}` || !shaPattern.test(sha) || message[7] !== `Upstream-Tree: ${tree}`) {
-    throw new CliError("DSH mirror source mapping differs from its actual tree.", 65);
-  }
-  compareDshVersions(version, version);
-  return { tag, version, sha, tree };
-}
 
 async function readCurrentMirror(reader: Reader) {
   const ref = await reader.get(`repos/${target}/git/ref/heads/engine/dsh`);
@@ -57,7 +29,7 @@ export async function reconcileDshMirror(
   upstreamReader: Reader,
   actionsReader: Reader,
   dispatch: (candidate: MirrorIdentity) => Promise<void>
-): Promise<"NO_CHANGE" | "PENDING" | "DISPATCHED"> {
+): Promise<"NO_CHANGE" | "PENDING" | "DISPATCHED" | "HEAD_MANAGED"> {
   if (!shaPattern.test(candidate.sha) || candidate.tag !== `dsh-v${candidate.version}`) {
     throw new CliError("DSH mirror candidate identity is invalid.", 65);
   }
@@ -67,6 +39,10 @@ export async function reconcileDshMirror(
   const priorTree = current.sha === candidate.sha ? sourceTree :
     commitTree(await upstreamReader.get(`repos/${upstream}/commits/${current.sha}`), current.sha);
   if (priorTree !== current.tree) throw new CliError("DSH mirror tree does not match upstream.", 65);
+  if ("ref" in current) {
+    // A stale legacy dispatch must never replace a verified new-format HEAD snapshot.
+    return "HEAD_MANAGED";
+  }
   const order = compareDshVersions(current.version, candidate.version);
   if (order > 0 || (order === 0 && current.sha !== candidate.sha)) {
     throw new CliError("DSH mirror candidate would regress or replace an immutable version.", 65);
@@ -103,6 +79,7 @@ export async function waitForDshMirror(
   const tree = commitTree(await upstreamReader.get(`repos/${upstream}/commits/${candidate.sha}`), candidate.sha);
   for (let index = 0; index < maxObservations; index++) {
     const current = await readCurrentMirror(reader);
+    if ("ref" in current) return "PENDING";
     const order = compareDshVersions(current.version, candidate.version);
     if (order > 0 || (order === 0 && current.sha !== candidate.sha)) {
       throw new CliError("DSH mirror observation differs from the immutable candidate.", 65);
@@ -140,7 +117,7 @@ async function main(): Promise<void> {
     });
   });
   console.log(`DSH mirror reconciliation: ${result} ${candidate.tag} ${candidate.sha}`);
-  if (result !== "NO_CHANGE") {
+  if (result === "DISPATCHED" || result === "PENDING") {
     const observed = await waitForDshMirror(candidate, reader, upstreamReader);
     console.log(`DSH mirror observation: ${observed} ${candidate.tag} ${candidate.sha}`);
   }

@@ -60,6 +60,28 @@ test("mirror rejects nonroot and malformed source tree", async () => {
   assert.throws(() => parseMirrorSnapshot(bad), /tree/);
 });
 
+test("new HEAD snapshots are exact, parentless, and cannot be replaced by legacy tag dispatch", async () => {
+  const head = snapshot(candidate, newTree);
+  head.commit.message = [
+    "Delta DSH engine snapshot", "", "Snapshot-Format: delta-dsh-engine-v2",
+    "Upstream-Repository: deepseek-ai/deepseek-harness",
+    "Upstream-Ref: refs/heads/master", `Upstream-Commit: ${candidate.sha}`, `Upstream-Tree: ${newTree}`,
+  ].join("\n");
+  assert.deepEqual(parseMirrorSnapshot(head), { ref: "refs/heads/master", sha: candidate.sha, tree: newTree });
+  for (const ref of ["refs/tags/fake", "refs/heads/../master", "refs/heads/master.lock", "refs/heads/master\nUpstream-Tag: fake"]) {
+    assert.throws(() => parseMirrorSnapshot({ ...head, commit: { ...head.commit, message: head.commit.message.replace("refs/heads/master", ref) } }), /mapping/);
+  }
+  assert.throws(() => parseMirrorSnapshot({ ...head, parents: [{ sha: old.sha }] }), /parentless/);
+  const reader = { get: async (path: string) => path.includes("/git/ref/") ? { object: { sha: mirrorHead } } : head };
+  const upstreamReader = { get: async (path: string) => {
+    const sha = path.split("/").at(-1);
+    return { sha, commit: { tree: { sha: sha === candidate.sha ? newTree : oldTree } } };
+  } };
+  assert.equal(await reconcileDshMirror(old, reader, upstreamReader,
+    { get: async () => assert.fail("must not inspect dispatch runs") },
+    async () => assert.fail("must not dispatch legacy tag")), "HEAD_MANAGED");
+});
+
 test("hourly recovery uses freshly persisted observations and existing actions scope", () => {
   const workflow = readFileSync(".github/workflows/intake.yml", "utf8");
   const step = workflow.slice(workflow.indexOf("      - name: Reconcile pure DSH engine mirror"), workflow.indexOf("      - name: Reconcile changed Delta engine status"));

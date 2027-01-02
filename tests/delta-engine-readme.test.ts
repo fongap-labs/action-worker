@@ -165,6 +165,36 @@ test("bootstrap uses only the exact old region; both versions and colors are dis
     );
   assert.equal(calls(), 2);
 });
+test("untagged default branch mirror displays verified HEAD, not a fictitious version", async (t) => {
+  const { opts, mirrorTree, s } = await fixture(t);
+  const dsh = git(opts.dir, ["commit-tree", mirrorTree, "-m", [
+    "Delta DSH engine snapshot", "", "Snapshot-Format: delta-dsh-engine-v2",
+    `Upstream-Repository: ${repo}`, "Upstream-Ref: refs/heads/master",
+    `Upstream-Commit: ${source}`, `Upstream-Tree: ${mirrorTree}`,
+  ].join("\n")]).trim();
+  const live = "f".repeat(40);
+  const api = (path: string) => {
+    if (path === `repos/${repo}`) return { default_branch: "master" };
+    if (path.endsWith("/git/ref/heads/master")) return { object: { type: "commit", sha: live } };
+    if (path.endsWith(`/compare/${source}...${live}`)) return { status: "ahead" };
+    assert.doesNotMatch(path, /tags|releases/);
+    return opts.api(path);
+  };
+  const state = await collectStatus({ ...opts, dsh, api, previous: s });
+  assert.equal(state.dsh.version, null);
+  assert.equal(state.dsh.upstreamRef, "refs/heads/master");
+  assert.equal(state.lock.version, s.lock.version);
+  const plan = enginePlan(legacy, null, null, state, true);
+  assert.match(plan["README.md"]!, /上游快照（master HEAD）/);
+  assert.doesNotMatch(plan["README.md"]!, /dsh-vnull/);
+  assert.match(plan[engineAsset]!, />HEAD</);
+  assert.deepEqual(previousStatus(plan["README.md"]!).dsh, state.dsh);
+  await assert.rejects(collectStatus({ ...opts, dsh, api: path =>
+    path === `repos/${repo}` ? { default_branch: "other" } : api(path) }), /default branch mismatch/);
+  await assert.rejects(collectStatus({ ...opts, dsh, api: path =>
+    path.endsWith(`/compare/${source}...${live}`) ? { status: "diverged" } : api(path) }), /ancestry mismatch/);
+});
+
 test("missing or duplicated markers, malformed state and unowned SVG fail closed", async (t) => {
   const { s } = await fixture(t);
   const p = enginePlan(legacy, null, null, s, true);
