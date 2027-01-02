@@ -48,7 +48,7 @@ function check(files, expected, message, changedLines, capacity) {
       if (capacity.git !== false) {
         for (const gitArgs of [
           ["init", "-q"], ["add", "--all"],
-          ["-c", "user.name=Capacity Test", "-c", "user.email=capacity@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"],
+          ["-c", "user.name=Capacity Test", "-c", "user.email=capacity-test", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"],
         ]) {
           const git = spawnSync("git", gitArgs, { cwd: root, encoding: "utf8" });
           assert.equal(git.status, 0, git.stderr);
