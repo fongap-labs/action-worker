@@ -25,6 +25,15 @@ pub struct SecretAllowance {
     pub reason: String,
 }
 
+/// A reviewed exact source-line digest, scoped to one path and privacy rule. It never suppresses secret-pattern findings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivacyAllowance {
+    pub rule: String,
+    pub path: String,
+    pub context_sha256: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovedWorkflow {
     pub path: String,
@@ -46,6 +55,7 @@ pub struct SecurityPolicy {
     pub secret_patterns: Vec<NamedPattern>,
     pub privacy_patterns: Vec<NamedPattern>,
     pub secret_allowlist: Vec<SecretAllowance>,
+    pub privacy_allowlist: Vec<PrivacyAllowance>,
     pub workflow_forbidden: Vec<NamedPattern>,
     pub approved_workflows: Vec<ApprovedWorkflow>,
     pub trusted_unpinned_workflows: Vec<TrustedUnpinnedWorkflow>,
@@ -149,6 +159,28 @@ pub fn load_policy(path: &Path) -> Result<SecurityPolicy, String> {
         }
     }
 
+    let mut privacy_allowlist = Vec::new();
+    if let Some(items) = value.get("privacy_allowlist") {
+        for item in items.as_array().ok_or("Invalid privacy_allowlist.")? {
+            let field = |name| item.get(name).and_then(Value::as_str).unwrap_or("");
+            let rule = field("rule");
+            let path = field("path");
+            let context_sha256 = field("context_sha256");
+            let reason = field("reason");
+            if !privacy.iter().any(|pattern| pattern.name == rule)
+                || path.is_empty() || path.starts_with('/') || path.contains('\\')
+                || path.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.contains(':'))
+                || !allowlist_hex.is_match(context_sha256) || reason.trim().is_empty()
+            {
+                return Err("Invalid exact privacy allowance.".to_string());
+            }
+            privacy_allowlist.push(PrivacyAllowance {
+                rule: format!("privacy-{rule}"), path: path.to_string(),
+                context_sha256: context_sha256.to_string(), reason: reason.to_string(),
+            });
+        }
+    }
+
     let mut approved_workflows = Vec::new();
     if let Some(items) = value.get("approved_workflows") {
         let items = items
@@ -212,6 +244,7 @@ pub fn load_policy(path: &Path) -> Result<SecurityPolicy, String> {
         secret_patterns: secret,
         privacy_patterns: privacy,
         secret_allowlist,
+        privacy_allowlist,
         workflow_forbidden: named_patterns(
             value.get("workflow_forbidden_patterns"),
             "workflow_forbidden_patterns",
@@ -454,6 +487,7 @@ fn scan_added_lines(
     secret: &[(String, Regex)],
     privacy: &[(String, Regex)],
     allowances: &[(Regex, Regex)],
+    privacy_allowances: &[PrivacyAllowance],
 ) -> Vec<SecurityViolation> {
     let mut violations = Vec::new();
     let mut path = String::new();
@@ -486,6 +520,9 @@ fn scan_added_lines(
             }
             for (name, regex) in privacy {
                 for _ in regex.find_iter(added) {
+                    if privacy_allowances.iter().any(|entry| entry.rule == *name && entry.path == path && entry.context_sha256 == format!("{:x}", Sha256::digest(added.as_bytes()))) {
+                        continue;
+                    }
                     violations.push(SecurityViolation {
                         rule: name.clone(),
                         path: if path.is_empty() {
@@ -608,7 +645,7 @@ pub fn collect_security_violations(
         &["diff", "--unified=0", "--no-color", "--no-ext-diff", &comparison_base, head, "--"],
         None,
     )?;
-    violations.extend(scan_added_lines(&diff, &secret, &privacy, &allowances));
+    violations.extend(scan_added_lines(&diff, &secret, &privacy, &allowances, &policy.privacy_allowlist));
 
     let mut unique: BTreeSet<SecurityViolation> = BTreeSet::new();
     for violation in violations {
@@ -620,6 +657,53 @@ pub fn collect_security_violations(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_asset_allowance_does_not_cover_other_paths_matches_or_secrets() {
+        let path = "apps/web/ui.lock.json";
+        let asset = ["running-whale", "2x-06738fa29b2f.png"].join("@");
+        let allowance = PrivacyAllowance { rule: "privacy-email-address".to_string(), path: path.to_string(), context_sha256: format!("{:x}", Sha256::digest(asset.as_bytes())), reason: "Verified upstream image filename".to_string() };
+        let privacy = vec![("privacy-email-address".to_string(), Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b").unwrap())];
+        let diff = |path: &str, value: &str| format!("+++ b/{path}\n@@ -0,0 +1 @@\n+{value}\n");
+        assert_eq!(scan_added_lines(&diff(path, &asset), &[], &privacy, &[], &[]).len(), 1);
+        assert!(scan_added_lines(&diff(path, &asset), &[], &privacy, &[], &[allowance.clone()]).is_empty());
+        let email = ["actual", "example.invalid"].join("@");
+        let other = ["other", "2x-new.png"].join("@");
+        for (other_path, value) in [("other/ui.lock.json", asset.as_str()), (path, email.as_str()), (path, other.as_str())] {
+            assert_eq!(scan_added_lines(&diff(other_path, value), &[], &privacy, &[], &[allowance.clone()]).len(), 1);
+        }
+        let combined = format!("{asset} {email}");
+        assert_eq!(scan_added_lines(&diff(path, &combined), &[], &privacy, &[], &[allowance.clone()]).len(), 2);
+        assert_eq!(scan_added_lines(&diff(path, &format!(" {asset}")), &[], &privacy, &[], &[allowance.clone()]).len(), 1);
+        let secret = vec![("test-secret".to_string(), Regex::new(&regex::escape(&asset)).unwrap())];
+        let findings = scan_added_lines(&diff(path, &asset), &secret, &privacy, &[], &[allowance]);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule, "test-secret");
+    }
+
+    #[test]
+    fn privacy_allowance_policy_rejects_unknown_rules_and_inexact_identity() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../policies/security.json");
+        let baseline: Value = serde_json::from_str(&fs::read_to_string(source).unwrap()).unwrap();
+        let file = std::env::temp_dir().join(format!("aw-privacy-policy-{}.json", std::process::id()));
+        let write = |value: &Value| fs::write(&file, serde_json::to_vec(value).unwrap()).unwrap();
+        let valid = serde_json::json!({ "rule": "email-address", "path": "apps/web/ui.lock.json", "context_sha256": "a".repeat(64), "reason": "Reviewed exact public asset context" });
+        let mut candidate = baseline.clone();
+        candidate["privacy_allowlist"] = serde_json::json!([valid.clone()]);
+        write(&candidate);
+        assert_eq!(load_policy(&file).unwrap().privacy_allowlist.len(), 1);
+        for (field, value) in [("rule", "not-a-rule"), ("path", "../outside"), ("context_sha256", "*"), ("reason", "")] {
+            let mut invalid = candidate.clone();
+            invalid["privacy_allowlist"][0][field] = Value::String(value.to_string());
+            write(&invalid);
+            assert!(load_policy(&file).is_err());
+        }
+        let mut previous = baseline;
+        previous.as_object_mut().unwrap().remove("privacy_allowlist");
+        write(&previous);
+        assert!(load_policy(&file).unwrap().privacy_allowlist.is_empty());
+        fs::remove_file(file).unwrap();
+    }
 
     fn trusted() -> Vec<TrustedUnpinnedWorkflow> {
         vec![TrustedUnpinnedWorkflow {

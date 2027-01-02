@@ -1955,5 +1955,13 @@
         "a067dbd13c4ba0d365ebb6917bfcd9515a58c521a13d82c54c0a950a8f48287c"
       ]
     }
+  ],
+  "privacy_allowlist": [
+    {
+      "rule": "email-address",
+      "path": "apps/web/ui.lock.json",
+      "context_sha256": "35e5ca19c000416711e6c3039931783473e8530cb6805eebdc60c9cc7e555c38",
+      "reason": "Exact source line naming the public density-scaled PNG asset from the independently integrity-locked DSH UI package. This is an upstream asset filename, not a mailbox or user data; any other file, rule or line content remains blocking."
+    }
   ]
 }
