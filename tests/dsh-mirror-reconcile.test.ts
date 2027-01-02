@@ -5,12 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { test } from "node:test";
-import { assessDshCandidates, parseDshTagRefs, selectDshMirrorCandidate } from "../scripts/dsh-upstream-discovery.ts";
-import { readDshValidationPolicy } from "../scripts/dsh-upstream-validation.ts";
-import { reconcileDshMirror, parseMirrorSnapshot, waitForDshMirror } from "../scripts/dsh-mirror-reconcile.ts";
+import { reconcileDshMirror, parseMirrorSnapshot, parseDshUpstreamHead, retryableMirrorFailure, waitForDshMirror } from "../scripts/dsh-mirror-reconcile.ts";
 
-const policy = readDshValidationPolicy();
-const candidate = { tag: "dsh-v0.4.0-rc.1", version: "0.4.0-rc.1", sha: "a".repeat(40) };
+const candidate = { ref: "refs/heads/master", sha: "a".repeat(40) };
 const old = { tag: "dsh-v0.3.0-rc.5", version: "0.3.0-rc.5", sha: "b".repeat(40) };
 const mirrorHead = "c".repeat(40);
 const oldTree = "d".repeat(40);
@@ -23,75 +20,87 @@ function snapshot(identity = old, tree = oldTree) {
     `Upstream-Commit: ${identity.sha}`, `Upstream-Tree: ${tree}`,
   ].join("\n") } };
 }
-const tags = parseDshTagRefs(
-  [candidate, old].map((entry) => `${entry.sha}\trefs/tags/${entry.tag}`).join("\n"),
-  "dsh-v"
-);
-test("mirror selection is independent of the already upgraded product pin", () => {
-  const baseline = { version: candidate.version, commit_sha: candidate.sha };
-  const result = assessDshCandidates(policy, baseline, tags);
-  assert.equal(result[0]?.status, "BASELINE");
-  assert.equal(selectDshMirrorCandidate(policy, result)?.commit_sha, candidate.sha);
-  const moved = assessDshCandidates(policy, baseline, tags, [{ tag: candidate.tag, commit_sha: old.sha }]);
-  assert.equal(selectDshMirrorCandidate(policy, moved), undefined);
-});
-test("central mirror dispatch is idempotent and guarded by existing active run", async () => {
-  let calls = 0;
-  const reader = { get: async (path: string) => path.includes("/git/ref/") ? { object: { sha: mirrorHead } } : snapshot() };
-  const upstreamReader = { get: async (path: string) => {
-    const sha = path.split("/").at(-1);
-    return { sha, commit: { tree: { sha: sha === candidate.sha ? newTree : oldTree } } };
-  } };
-  const actions = { get: async () => ({ workflow_runs: [{ status: "completed" }] }) };
-  const dispatch = async () => { calls += 1; };
-  assert.equal(await reconcileDshMirror(candidate, reader, upstreamReader, actions, dispatch), "DISPATCHED");
-  assert.equal(calls, 1);
-  assert.equal(await reconcileDshMirror(candidate, reader, upstreamReader,
-    { get: async () => ({ workflow_runs: [{ status: "in_progress" }] }) }, dispatch), "PENDING");
-  const latest = { get: async (path: string) => path.includes("/git/ref/") ? { object: { sha: mirrorHead } } : snapshot(candidate, newTree) };
-  assert.equal(await reconcileDshMirror(candidate, latest, upstreamReader, actions, dispatch), "NO_CHANGE");
-  await assert.rejects(reconcileDshMirror(old, latest, upstreamReader, actions, dispatch), /regress/);
-  assert.equal(calls, 1);
-});
-test("mirror rejects nonroot and malformed source tree", async () => {
-  assert.throws(() => parseMirrorSnapshot({ ...snapshot(), parents: [{ sha: old.sha }] }), /parentless/);
-  const bad = snapshot();
-  bad.commit.tree.sha = newTree;
-  assert.throws(() => parseMirrorSnapshot(bad), /tree/);
-});
-
-test("new HEAD snapshots are exact, parentless, and cannot be replaced by legacy tag dispatch", async () => {
-  const head = snapshot(candidate, newTree);
-  head.commit.message = [
+function headSnapshot(identity = candidate, tree = newTree) {
+  return { sha: mirrorHead, parents: [], commit: { tree: { sha: tree }, message: [
     "Delta DSH engine snapshot", "", "Snapshot-Format: delta-dsh-engine-v2",
     "Upstream-Repository: deepseek-ai/deepseek-harness",
-    "Upstream-Ref: refs/heads/master", `Upstream-Commit: ${candidate.sha}`, `Upstream-Tree: ${newTree}`,
-  ].join("\n");
-  assert.deepEqual(parseMirrorSnapshot(head), { ref: "refs/heads/master", sha: candidate.sha, tree: newTree });
+    `Upstream-Ref: ${identity.ref}`, `Upstream-Commit: ${identity.sha}`, `Upstream-Tree: ${tree}`,
+  ].join("\n") } };
+}
+const actualReader = (value = snapshot()) => ({ get: async (path: string) =>
+  path.includes("/git/ref/") ? { object: { sha: mirrorHead } } : value });
+const upstreamReader = { get: async (path: string) => {
+  const sha = path.split("/").at(-1);
+  return { sha, commit: { tree: { sha: sha === candidate.sha ? newTree : oldTree } } };
+} };
+const name = `DSH mirror ${candidate.ref} @ ${candidate.sha}`;
+function run(overrides: Record<string, unknown> = {}) {
+  return { id: 1, run_number: 1, run_attempt: 1, status: "completed", conclusion: "failure",
+    event: "workflow_dispatch", head_branch: "main", display_title: name, ...overrides };
+}
+const inventory = (...runs: unknown[]) => ({ get: async () => ({ total_count: runs.length, workflow_runs: runs }) });
+
+test("mirror follows the official symbolic HEAD independently of the release pin", () => {
+  assert.deepEqual(parseDshUpstreamHead(`ref: refs/heads/master\tHEAD\n${candidate.sha}\tHEAD\n`), candidate);
+  for (const text of [
+    `${candidate.sha}\tHEAD`, `ref: refs/tags/dsh-v0.4.1\tHEAD\n${candidate.sha}\tHEAD`,
+    `ref: refs/heads/master\tHEAD\n${candidate.sha}\tHEAD\n${old.sha}\tHEAD`,
+    `ref: refs/heads/master\tHEAD\ninvalid\tHEAD`,
+  ]) assert.throws(() => parseDshUpstreamHead(text), /identity is invalid/);
+});
+
+test("central HEAD dispatch is idempotent and guarded by existing active run", async () => {
+  let calls = 0;
+  const dispatch = async (identity: typeof candidate) => { assert.deepEqual(identity, candidate); calls += 1; };
+  assert.equal(await reconcileDshMirror(candidate, actualReader(), upstreamReader, inventory(), dispatch), "DISPATCHED");
+  assert.equal(calls, 1);
+  assert.equal(await reconcileDshMirror(candidate, actualReader(), upstreamReader,
+    inventory(run({ status: "in_progress", conclusion: null })), dispatch), "PENDING");
+  assert.equal(await reconcileDshMirror(candidate, actualReader(headSnapshot()), upstreamReader,
+    { get: async () => assert.fail("unchanged HEAD must not query runs") }, dispatch), "NO_CHANGE");
+  await assert.rejects(reconcileDshMirror(candidate, actualReader(headSnapshot(candidate, oldTree)),
+    upstreamReader, inventory(), dispatch), /tree does not match/);
+  assert.equal(calls, 1);
+});
+
+test("mirror retries only a proven transient failure and bounds same HEAD attempts", async () => {
+  let calls = 0;
+  const dispatch = async () => { calls++; };
+  const transient = async () => "dsh-engine-mirror: FAIL REMOTE_UNAVAILABLE: timeout.";
+  assert.equal(await reconcileDshMirror(candidate, actualReader(), upstreamReader, inventory(run()), dispatch, transient), "DISPATCHED");
+  await assert.rejects(reconcileDshMirror(candidate, actualReader(), upstreamReader, inventory(run({run_attempt: 3})), dispatch, transient), /budget exhausted/);
+  await assert.rejects(reconcileDshMirror(candidate, actualReader(), upstreamReader, inventory(run({conclusion:"success"})), dispatch, transient), /expected source snapshot is absent/);
+  await assert.rejects(reconcileDshMirror(candidate, actualReader(), upstreamReader, inventory(run()), dispatch,
+    async () => "dsh-engine-mirror: BLOCKED UNSAFE_UPSTREAM_WORKFLOW: unsafe."), /not a verified retryable failure/);
+  await assert.rejects(reconcileDshMirror(candidate, actualReader(), upstreamReader, inventory(run()), dispatch), /not a verified retryable failure/);
+  await assert.rejects(reconcileDshMirror(candidate, actualReader(), upstreamReader,
+    { get: async () => ({total_count: 2, workflow_runs: [run()]}) }, dispatch), /inventory is incomplete/);
+  assert.equal(retryableMirrorFailure("dsh-engine-mirror: FAIL REMOTE_UNAVAILABLE: timeout.\ndsh-engine-mirror: BLOCKED NON_FAST_FORWARD_MIRROR: bad."), false);
+  assert.equal(calls, 1);
+});
+
+test("mirror rejects nonroot and malformed source tree, and preserves old source metadata", () => {
+  assert.deepEqual(parseMirrorSnapshot(snapshot()), { ...old, tree: oldTree });
+  assert.throws(() => parseMirrorSnapshot({ ...snapshot(), parents: [{ sha: old.sha }] }), /parentless/);
+  const bad = snapshot(); bad.commit.tree.sha = newTree;
+  assert.throws(() => parseMirrorSnapshot(bad), /tree/);
+  const head = headSnapshot();
+  assert.deepEqual(parseMirrorSnapshot(head), { ...candidate, tree: newTree });
   for (const ref of ["refs/tags/fake", "refs/heads/../master", "refs/heads/master.lock", "refs/heads/master\nUpstream-Tag: fake"]) {
     assert.throws(() => parseMirrorSnapshot({ ...head, commit: { ...head.commit, message: head.commit.message.replace("refs/heads/master", ref) } }), /mapping/);
   }
   assert.throws(() => parseMirrorSnapshot({ ...head, parents: [{ sha: old.sha }] }), /parentless/);
-  const reader = { get: async (path: string) => path.includes("/git/ref/") ? { object: { sha: mirrorHead } } : head };
-  const upstreamReader = { get: async (path: string) => {
-    const sha = path.split("/").at(-1);
-    return { sha, commit: { tree: { sha: sha === candidate.sha ? newTree : oldTree } } };
-  } };
-  assert.equal(await reconcileDshMirror(old, reader, upstreamReader,
-    { get: async () => assert.fail("must not inspect dispatch runs") },
-    async () => assert.fail("must not dispatch legacy tag")), "HEAD_MANAGED");
 });
 
-test("hourly recovery uses freshly persisted observations and existing actions scope", () => {
+test("hourly recovery uses existing scoped actions independently of product discovery", () => {
   const workflow = readFileSync(".github/workflows/intake.yml", "utf8");
   const step = workflow.slice(workflow.indexOf("      - name: Reconcile pure DSH engine mirror"), workflow.indexOf("      - name: Reconcile changed Delta engine status"));
-  assert.match(step, /steps\.dsh_discovery\.outcome == 'success'/);
+  assert.match(step, /steps\.recovery_trigger\.outputs\.run == 'true'/);
   assert.match(step, /steps\.dsh_actions_app\.outputs\.token/);
   assert.match(step, /steps\.dsh_target_app\.outputs\.token/);
-  assert.match(step, /steps\.dsh_discovery\.outputs\.mirror_sha/);
-  assert.doesNotMatch(step, /AW_DSH_TARGET_WRITE_TOKEN|secrets\./);
+  assert.doesNotMatch(step, /dsh_discovery|DSH_MIRROR_TAG|AW_DSH_TARGET_WRITE_TOKEN|secrets\./);
+  assert.ok(workflow.indexOf("Mint DSH validation dispatch token") < workflow.indexOf("Discover configured DSH releases"));
 });
-
 test("trusted DSH control repair resumes candidate and mirror recovery without broad recovery", (t) => {
   const workflow = parseYaml(readFileSync(".github/workflows/intake.yml", "utf8"));
   const steps = workflow.jobs["state-recovery"].steps as Array<{ name: string; id?: string; if?: string; run?: string }>;
@@ -153,7 +162,7 @@ test("post-dispatch observation waits for a verified actual mirror without dispa
       count++;
       return { object: { sha: count < 3 ? mirrorHead : nextHead } };
     }
-    return path.endsWith(nextHead) ? { ...snapshot(candidate, newTree), sha: nextHead } : snapshot();
+    return path.endsWith(nextHead) ? { ...headSnapshot(candidate, newTree), sha: nextHead } : snapshot();
   } };
   const upstreamReader = { get: async () => ({ sha: candidate.sha, commit: { tree: { sha: newTree } } }) };
   assert.equal(await waitForDshMirror(candidate, reader, upstreamReader, async () => { pauses++; }, 4), "SYNCED");
@@ -167,7 +176,7 @@ test("mirror observation times out without inventing a sync, and rejects a wrong
   const upstreamReader = { get: async () => ({ sha: candidate.sha, commit: { tree: { sha: newTree } } }) };
   assert.equal(await waitForDshMirror(candidate, waiting, upstreamReader, async () => { pauses++; }, 3), "PENDING");
   assert.equal(pauses, 2);
-  const wrong = { get: async (path: string) => path.includes("/git/ref/") ? { object: { sha: mirrorHead } } : snapshot(candidate, oldTree) };
+  const wrong = { get: async (path: string) => path.includes("/git/ref/") ? { object: { sha: mirrorHead } } : headSnapshot(candidate, oldTree) };
   await assert.rejects(waitForDshMirror(candidate, wrong, upstreamReader, async () => {}, 1), /tree does not match/);
   await assert.rejects(waitForDshMirror(candidate, waiting, upstreamReader, async () => {}, 10), /bound is invalid/);
 });
