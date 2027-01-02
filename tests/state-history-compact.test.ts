@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   COMPACTION_MESSAGE_PREFIX,
   countActiveStateWriters,
+  verifyApprovedExpiredReleaseRun,
   createReplacementCommit,
   MAINTENANCE_LOCK_REF,
   evaluateHistoryCompaction,
@@ -198,6 +199,51 @@ test("writer inventory includes every workflow and fails closed on unknown/trunc
   assert.equal(await countActiveStateWriters(read, NaN), null);
   assert.equal(await countActiveStateWriters(async () => ({ total_count: 101, workflow_runs: [] }), 42), null);
   assert.equal(await countActiveStateWriters(async () => ({ total_count: 1, workflow_runs: [{ id: "bad" }] }), 42), null);
+});
+
+test("owner-approved expired release record requires exact identity, age and fresh zero-job evidence", async () => {
+  const timestamp = "2026-11-05T16:05:05Z";
+  const expired = {
+    id: 42061176383, workflow_id: 382635222, head_sha: "b37243819b1e4be04f991f21bc0e97ea40799456",
+    head_branch: "main", path: ".github/workflows/release-app.yml", event: "workflow_dispatch",
+    status: "queued", conclusion: null, run_attempt: 1, created_at: timestamp,
+    updated_at: timestamp, run_started_at: timestamp,
+  };
+  const now = Date.parse("2027-01-02T14:15:06Z");
+  const emptyJobs = { total_count: 0, jobs: [] };
+  assert.equal(verifyApprovedExpiredReleaseRun(expired, emptyJobs, now), true);
+  assert.equal(verifyApprovedExpiredReleaseRun(expired, emptyJobs, Date.parse(timestamp) + 35 * 86400 * 1000), false);
+  for (const change of [
+    { id: 42061176384 }, { workflow_id: 1 }, { head_sha: "0".repeat(40) }, { head_branch: "other" },
+    { path: ".github/workflows/other.yml" }, { event: "push" }, { status: "in_progress" },
+    { conclusion: "failure" }, { run_attempt: 2 }, { created_at: nowIso }, { updated_at: nowIso },
+    { run_started_at: nowIso },
+  ]) {
+    assert.equal(verifyApprovedExpiredReleaseRun({ ...expired, ...change }, emptyJobs, now), false);
+  }
+  for (const jobs of [null, { total_count: 1, jobs: [{ id: 1 }] }, { total_count: 0, jobs: [{ id: 1 }] }, { total_count: 0 }]) {
+    assert.equal(verifyApprovedExpiredReleaseRun(expired, jobs, now), false);
+  }
+  const excluded: number[] = [];
+  const read = async (status: string) => {
+    const runs = status === "queued" ? [expired] : status === "in_progress" ? [{ id: 42 }, { id: 9 }] : [];
+    return { total_count: runs.length, workflow_runs: runs };
+  };
+  assert.equal(await countActiveStateWriters(read, 42, { nowMs: now }), 2);
+  const options = {
+    nowMs: now,
+    verifyExpiredReleaseRun: async () => verifyApprovedExpiredReleaseRun(expired, emptyJobs, now),
+    onExpiredRunExcluded: (id: number) => excluded.push(id),
+  };
+  assert.equal(await countActiveStateWriters(read, 42, options), 1);
+  assert.deepEqual(excluded, [expired.id]);
+  assert.equal(await countActiveStateWriters(read, 42, { ...options, verifyExpiredReleaseRun: async () => false }), 2);
+  assert.equal(await countActiveStateWriters(read, 42, { ...options, verifyExpiredReleaseRun: async () => { throw new Error("API unavailable"); } }), 2);
+  assert.equal(await countActiveStateWriters(async (status) => {
+    if (status === "in_progress") return { total_count: 2, workflow_runs: [{ id: 42 }, { ...expired, status: "in_progress" }] };
+    return read(status);
+  }, 42, options), 1);
+  assert.deepEqual(excluded, [expired.id]);
 });
 
 test("writer inventory retries a count race as a whole and still counts the queued writer", async () => {
