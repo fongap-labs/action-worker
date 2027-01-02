@@ -45,7 +45,7 @@ test("central version catalog validates and enforces the ratchet mode", () => {
   assert.equal(policy.catalog.get("tool:node")?.version, "24.24.0");
   assert.equal(policy.catalog.get("tool:pnpm")?.version, "11.29.1");
   assert.equal(policy.catalog.get("npm:react")?.version, null);
-  assert.equal(policy.catalog.get("npm:typescript")?.version, "7.0.2");
+  assert.equal(policy.catalog.get("npm:typescript")?.version, "7.1.2");
   for (const branch of [stableBranch] as const) {
     // The delta TypeScript compatibility exception was removed without renewal.
     assert.equal(
@@ -73,7 +73,7 @@ test("central version catalog validates and enforces the ratchet mode", () => {
         "fongap-labs/delta",
         branch,
         "npm:typescript",
-        "npm:typescript@7.0.2",
+        "npm:typescript@7.1.2",
         date
       ),
       "matching"

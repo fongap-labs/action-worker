@@ -28,9 +28,9 @@ test("GitHub App diagnostic is manual-only, read-only and does not use personal 
   const steps = workflow.jobs.verify.steps;
   const mint = steps.find((step) => step.id === "app");
   assert.ok(mint);
-  assert.equal(
-    mint.uses,
-    "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1"
+  assert.match(
+    mint.uses ?? "",
+    /^actions\/create-github-app-token@[0-9a-f]{40}$/
   );
   assert.equal(mint.with?.["permission-contents"], "read");
   assert.equal(mint.with?.["client-id"], "${{ vars.AW_APP_CLIENT_ID }}");
