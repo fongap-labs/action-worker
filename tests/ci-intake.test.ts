@@ -932,6 +932,9 @@ test("private failed main evidence is blocked instead of revalidated on an unrel
         target_url: `https://github.com/${controlRepository}/actions/runs/1234`,
         updated_at: new Date().toISOString(),
       }] });
+      if (path === `repos/${repository}/actions/workflows/private-ref-ci.yml/runs?event=push&head_sha=${shaA}&per_page=100`) {
+        return { total_count: 0, workflow_runs: [] };
+      }
       throw new Error(`unexpected read ${path}`);
     }
   }, async () => { throw new Error("must not dispatch"); }, controlRepository,

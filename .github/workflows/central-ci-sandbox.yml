@@ -203,6 +203,14 @@ jobs:
         shell: pwsh
         run: node aw-runtime/scripts/resolve-runtime-versions.mjs --verify node,python ci-control
 
+      - name: Install verified private documentation engine
+        if: inputs.is_private == 'true'
+        uses: ./aw-runtime/.github/actions/fetch-engine
+        with:
+          source_repository: ${{ github.repository }}
+          source_sha: ${{ github.sha }}
+          output: aw-runtime/rust-engine/target/debug/aw-engine
+
       - name: Provision central package manager
         if: steps.runtime.outputs.requires_pnpm == 'true'
         env:

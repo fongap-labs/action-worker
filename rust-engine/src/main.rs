@@ -94,7 +94,7 @@ use aw_engine::{
 };
 use serde_json::{json, Value};
 
-const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--repository <owner/name>] [--branch <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-deploy-manifest <repository> <source-sha> <product> <environment> | resolve-deploy-manifests <repository> <source-sha> <product> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | verify-private-docs [--ref] <target-root> <control-root> <worker-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | check-review-target <repository> <pr-number> <head-sha> | validate-control-access <repository> <pr-number> |  isolated-private-task | validate-task-source <repository> <bootstrap-ref> [target-branch] | main-write-guard | business-preflight [directory] [quick|full] [runner-policy] | validate-release-build-request [runner-policy] | verify-release-attestations <manifest> <artifact-dir> <version> [verification-dir] | package-release-build <manifest> <source-repository> <source-sha> <version> <artifact-dir> [verification-dir] | resolve-release-build-ingress | validate-release-route <policy> <repository> <branch> <version> | resolve-release-target | resolve-branch-ci-ref <repository> <requested-sha> <requested-branch> | dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch] | validate-repository-variables | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [branch] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | resolve-release-packaging <manifest> <build-id> <version> <contract> | verify-packaging-asset <target-json> <names-json> <asset> <native|structural> | extract-packaging-asset <target-json> <names-json> <asset> <destination> | create-packaging-archive zip <output> <cwd> <members...> | verify-release-output | install-packaging-tools <target-json> <output-directory> | normalize-release-sbom <path> | artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] [--candidate-report <path>] | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | private-windows-ci <config> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
+const USAGE: &str = "Usage: aw-engine <ci-contract-compatibility | resolve-runtime-versions <policy> [--github-output] [root] | resolve-branch-policy [--repository <owner/name>] [--branch <branch>] | repository-policy <list CAPABILITY | validate REPOSITORY CAPABILITY> | resolve-github-api-scope <managed|CAPABILITY> | resolve-deploy-manifest <repository> <source-sha> <product> <environment> | resolve-deploy-manifests <repository> <source-sha> <product> | resolve-ocr-distribution <policy> | install-ocr <repository> <version> <asset> <sha256> <cache-dir> | private-task-key-plan [policy] | wait-review-turn <repository> <workflow-file> <run-id> <policy-file> | pr-merge-preflight <repository> <number> <head-sha> <base-sha> | private-ci-plan <control-root> | verify-private-docs [--ref|--central] <target-root> <control-root> <worker-root> | central-ci-pr-scope <head-sha> <target-branch> <managed-branches-json> | resolve-ci-control-ref <repository> <pr-number> <expected-head-sha> | merge-group-ci | run-ai-triage <base-sha> <head-sha> <repo-root> <context-json> <plan-json> <policy-file> | run-ai-review <repository-path> <base-sha> <head-sha> <rule-path> | check-status-owner <repository> <sha> <run-url> [context] | check-deploy-gap <control-repo> <target-repo> <pr-number> <token> | check-review-target <repository> <pr-number> <head-sha> | validate-control-access <repository> <pr-number> |  isolated-private-task | validate-task-source <repository> <bootstrap-ref> [target-branch] | main-write-guard | business-preflight [directory] [quick|full] [runner-policy] | validate-release-build-request [runner-policy] | verify-release-attestations <manifest> <artifact-dir> <version> [verification-dir] | package-release-build <manifest> <source-repository> <source-sha> <version> <artifact-dir> [verification-dir] | resolve-release-build-ingress | validate-release-route <policy> <repository> <branch> <version> | resolve-release-target | resolve-branch-ci-ref <repository> <requested-sha> <requested-branch> | dispatch-central-ci <repository> <pr-number> <request-id> <head-sha> <run-url> <policy-file> [managed-branch] | validate-repository-variables | publish-pr-review <repository> <pr-number> <status> <run-url> <plan-file> <result-file> [queued] [deploy-gap-hint] | wait-ci-evidence <repository> <head-sha> <policy-file> <pr-number> [branch] [--snapshot] | apply-review-models <repository> | bootstrap-status-signing | task-ops-variable-handoff <export|import> | export-packaging-names <target-json> [contract] | resolve-release-packaging <manifest> <build-id> <version> <contract> | verify-packaging-asset <target-json> <names-json> <asset> <native|structural> | extract-packaging-asset <target-json> <names-json> <asset> <destination> | create-packaging-archive zip <output> <cwd> <members...> | verify-release-output | install-packaging-tools <target-json> <output-directory> | normalize-release-sbom <path> | artifact-privacy-scan <directory> <policy> [--strict-opaque] [--diagnostics] [--local-report <path>] [--candidate-report <path>] | resolve-release-repositories | apply-ai-triage <base-plan-file> <triage-result-file> <triage-policy-file> <review-policy-file> | validate-ci-evidence <evidence-json> | enroll-organization-repositories | central-ci-enrollment <plan|apply> | central-secret-scan <target-root> <base-sha> <head-sha> [config] [baseline-policy] | verify-deploy-credential-environment | validate-ai-endpoint-access | native-ci-enrollment <repository> <private> <event-action> <pr-number> [branch] | native-ref-enrollment <repository> <private> <event-action> <pr-number> | dependency-lock-integrity <target-root> <base-sha> <head-sha> | pr-title-fingerprint <title> | ci-required-jobs <linux> <security> <windows> <has-windows> <full-ci-required> | validate-pr-payload <payload-json> [--central-ci|--pr-governance] | parse-queue-head <ref> | private-windows-ci <config> | prepare-change-set <base> <head> <root> <output> | normalize-ci-event <event-path> <contract-path> | resolve-ci-range <root> | central-ci-plan <base> <head> <root> <policy-dir> <has-windows> <force-full> | validate-change-record <title> <base> <head> <root> <policy-dir> [--authorized-transfer] | validate-security <base> <head> <root> <policy> | privacy-push-preflight <root> <policy> <remote> | validate-downstream-compatibility <base> | validate-private-downstream-compatibility <runner-policy> | diagnose-ci-failure | validate-dispatch-payload [client-payload-json] | validate-dependency-drift <local|pull> <repository> <branch> <base> <head> [root] | artifact-manifest <binary> <cargo-toml> <target> <output> | resolve-pr-plan <context-json|@pr-context-file> <review-mode> <review-effort> <review-model> <review-agent> <policy-dir>>";
 
 fn json_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -490,12 +490,16 @@ fn change_record_command(args: &[String]) -> Result<(), String> {
 }
 
 fn pr_writing_command(args: &[String]) -> Result<(), String> {
-    if args.len() != 6 {
-        return Err(
-            "Usage: aw-engine validate-pr-writing <title> <body-file> <base> <head> <root> <policy-dir>"
-                .to_string(),
-        );
-    }
+    let (author_login, author_type) = match args.len() {
+        6 => ("", ""),
+        9 if args[6] == "--author" => (args[7].as_str(), args[8].as_str()),
+        _ => {
+            return Err(
+                "Usage: aw-engine validate-pr-writing <title> <body-file> <base> <head> <root> <policy-dir> [--author <login> <type>]"
+                    .to_string(),
+            );
+        }
+    };
     let body = read_to_string(&args[1]).map_err(|_| "PR body snapshot is unavailable.".to_string())?;
     validate_pr_writing(
         &args[0],
@@ -504,6 +508,8 @@ fn pr_writing_command(args: &[String]) -> Result<(), String> {
         &args[3],
         std::path::Path::new(&args[4]),
         std::path::Path::new(&args[5]),
+        author_login,
+        author_type,
     )
 }
 
@@ -3686,14 +3692,30 @@ fn central_ci_pr_scope_command(args: &[String]) -> ExitCode {
 }
 
 fn verify_private_docs_command(args: &[String]) -> PolicyResult<()> {
+    if args == ["--trees"] {
+        let mut input = String::new();
+        std::io::stdin().take(2 * 1024 * 1024 + 1).read_to_string(&mut input)
+            .map_err(|_| PolicyError::new("Private docs tree request is unavailable.", 65))?;
+        if input.len() > 2 * 1024 * 1024 {
+            return Err(PolicyError::new("Private docs tree request is too large.", 65));
+        }
+        return aw_engine::docs_bootstrap::verify_private_docs_trees_json(&input);
+    }
     let mut args = args.to_vec();
+    let is_central = args.first().map(String::as_str) == Some("--central");
+    if is_central {
+        args.remove(0);
+    }
     let is_ref = args.first().map(String::as_str) == Some("--ref");
+    if is_central && is_ref {
+        return Err(PolicyError::new("Private docs verifier modes cannot be combined.", 64));
+    }
     if is_ref {
         args.remove(0);
     }
     let [target, control, worker] = args.as_slice() else {
         return Err(PolicyError::new(
-            "Usage: aw-engine verify-private-docs [--ref] <target-root> <control-root> <worker-root>",
+            "Usage: aw-engine verify-private-docs [--ref|--central] <target-root> <control-root> <worker-root> | --trees",
             64,
         ));
     };
@@ -3710,7 +3732,7 @@ fn verify_private_docs_command(args: &[String]) -> PolicyResult<()> {
             base: &base,
             head: &head,
             shard: &shard,
-            is_native_ci: !is_ref,
+            is_native_ci: !is_ref && !is_central,
             pr_number: &pr_number,
             target_repository: &target_repository,
             target_private: &target_private,

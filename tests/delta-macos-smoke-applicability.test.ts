@@ -29,14 +29,19 @@ test("desktop smoke only skips an absent product, rejects incomplete entry point
     assert.equal(check().status, 0);
     assert.match(readFileSync(output, "utf8"), /runnable=false/);
     assert.match(readFileSync(summary, "utf8"), /product acceptance remains BLOCKED/);
-    mkdirSync(join(root, "apps"));
+    mkdirSync(join(root, "apps", "desktop"), { recursive: true });
     writeFileSync(join(root, "apps/entry.ts"), "export {}");
     git("add", "apps/entry.ts");
     assert.equal(check().status, 65);
-    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { "build:lib:host": "test", "build:desktop": "test" } }));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { "build:product-types": "test" } }));
     writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: 9");
+    assert.equal(check().status, 65);
+    writeFileSync(join(root, "apps/desktop/package.json"), JSON.stringify({ scripts: { test: "test" } }));
+    writeFileSync(join(root, "apps/desktop/pnpm-lock.yaml"), "lockfileVersion: 9");
     assert.equal(check().status, 0);
     assert.match(readFileSync(output, "utf8"), /runnable=true/);
     assert.doesNotMatch(readFileSync(summary, "utf8"), /BLOCKED/);
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { "build:product-types": "" } }));
+    assert.equal(check().status, 65);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

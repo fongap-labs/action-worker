@@ -750,7 +750,7 @@ node "$(dirname "${BASH_SOURCE[0]}")/ptc-escalation-browser-smoke.mjs" "$TARGET_
 
 # Trusted short performance smoke: real Delta components, synthetic data only.
 # No historical benchmark corpus, target-controlled CI scripts or network calls.
-node "$(dirname "${BASH_SOURCE[0]}")/performance-smoke.mjs"
+node "$(dirname "${BASH_SOURCE[0]}")/performance-smoke-legacy.mjs"
 
 # Exercise the restored opt-in browser provider against a synthetic local HTTP page.
 # Trusted script and Chrome binary come from the control plane, not target PR code.

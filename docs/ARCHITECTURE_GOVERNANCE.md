@@ -171,9 +171,11 @@ merge
 
 Intake 的 PR 对账对于相同的 `repository + PR + head SHA` 必须幂等。在发送 Governance 或 Dependency Repair 分发之前，Intake 先发布一个带有短租约的待处理预留；只要租约仍有效或对应的中央运行仍在进行，后续扫描不得再次分发。同一 head 的重复分发，不能依赖运行之间互相取消来保证幂等，因为这会产生误报失败并浪费 CI 分钟数。
 
-私有 PR 默认由 Action Worker 中央沙箱检查：中央用限于目标仓库的只读 token 检出固定 PR 快照，测试步骤不接收管理凭据，私有测试输出不会写进公开日志。只有明确列在 `policies/private-ci-pilots.json` 的仓库才走源仓自己的 Actions 并要求中央核验其结果；当前该清单为空。因此目标仓库 Actions 额度耗尽时，中央 PR CI 仍可以运行。
+私有 PR 默认由 Action Worker 中央沙箱检查：中央用限于目标仓库的只读 token 检出固定 PR 快照，测试步骤不接收管理凭据，私有测试输出不会写进公开日志。只有明确列在 `policies/private-ci-pilots.json` 的仓库才走源仓自己的 Actions 并要求中央核验其结果。当前登记 app-private 和 internal-vault：其可信 CI 控制依赖标准私有 runner 的 Rust 工具链、sudo 或 Docker，不能在公开中央沙箱执行。源仓工作流已存在，中央只核验固定 base/head、工作流来源和完整作业结果，不向公开 runner 挂载 Docker socket 或放宽隔离。未登记私库继续走中央沙箱。登记仓库的源仓 Actions 因账务或额度不能运行时，验证保持阻塞，不回退中央沙箱或跳过产品检查。
 
-中央轮询器每五分钟补发缺失或过期的 CI 请求。它按 repository、PR、base SHA 和 head SHA 精确识别运行；旧 base 的失败结果不能阻止当前 base 的新请求。轮询器不要求目标仓库预先存在 `.github/scripts/central-ci.sh`，由中央沙箱按可信控制清单决定执行或拒绝该快照；单个仓库缺少控制文件不能中断其他仓库的扫描。
+默认分支另有源仓证据路径：`private-ref-callers.json` 登记的私库由 `native-ref-enrollment` 选择源仓分支 CI 核验，不能以中央 PR 沙箱替代。源仓额度或计费阻止作业运行时，该路径仍可能因证据缺失、过期或不完整失败。登记 caller 还会改变默认分支的验证路径，不能只为扩大轮询覆盖而修改。
+
+中央轮询器按 `7/5 * * * *` 定时触发，即每小时从第 07 分钟起每隔 5 分钟至第 57 分钟，跨小时存在 10 分钟间隔。GitHub 调度可能延迟，不承诺五分钟内补偿。扫描范围为 `private-ci-pilots.json` 和 `private-ref-callers.json` 登记集合的并集，再过滤 `repository-access.json` 的 `pr` 授权；不覆盖未登记仓库。运行成功仅表示本次扫描完成，仍须核对 `private_ci_poller.coverage`、失败和未选候选。它按 repository、PR、base SHA 和 head SHA 精确识别运行；旧 base 的失败结果不能阻止当前 base 的新请求。轮询器不要求目标仓库预先存在 `.github/scripts/central-ci.sh`，由中央沙箱按可信控制清单决定执行或拒绝该快照；单个仓库缺少控制文件不能中断其他仓库的扫描。
 
 中央 main 分支 CI 对不可变的 `repository + head SHA` 同样必须幂等。Intake 的 main CI 对账（以及 Release、Deploy、Task 入口为源仓库申请 CI 时使用的同一脚本）在发送 `run-central-ci-ref` 之前，先发布一个 `CI Evidence=pending` 的预留并带有短租约；只要租约仍有效或对应的中央运行仍在进行，不得再次分发。针对同一 main SHA 的重复请求，不得互相取消；如果后来的请求发现该 SHA 已有成功的 `CI Evidence`，则复用该证据并跳过重型 CI。PR CI 仍允许新 head 取消旧 head，因为旧 head 是源身份已经改变的过期工作。
 
@@ -303,3 +305,5 @@ tests/               治理回归测试
 现有组织作用域审计同时输出 `contract_consistency`：按实时安装仓库清单核对受管默认分支与中央分支策略，并用中央薄入口模板的 Git blob 标识核对实际通知文件。仅输出聚合计数，区分公开仓与私有仓的模板差异，不披露私有文件、身份或差异内容；缺失或无法验证的数据不会标记匹配。
 
 `MATCHED` 仅代表当前默认分支及模板一致，`REVIEW_REQUIRED` 表示有实际差异或入口缺失，`UNVERIFIED` 表示证据不足。通知文件存在不再等同于契约匹配，模板一致也不代表实际事件已送达或门禁已验收；保留原覆盖检查和门禁，不自动修改仓库、保护规则或权限，不因允许过渡兼容而把模板差异标为匹配。
+
+Main Write Audit 的中央作业成功仅代表审计完成。`main_write_audit.status` 和步骤摘要分别汇总仓库级 PASS、FAIL、BLOCKED；公开摘要只显示已确认公开的仓库，私库仅提供聚合计数。存在 rejected 时，需核查对应源仓 `Main Write Guard` 和可信修复证据，不得将后续成功追认为历史写入已获批准。

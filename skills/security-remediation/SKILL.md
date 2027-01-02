@@ -1,108 +1,38 @@
 ---
 name: security-remediation
-description: 漏洞修补治理、依赖 CVE 升级和安全告警处置，要求最小版本变更并验证污点来源。
+description: Govern security fixes, minimal dependency upgrades, input boundaries and credential exposure response.
 domain: coding
 operations: [task]
 ---
 
-# 安全修复
+# Remediate security findings
 
-适用于安全公告、依赖 CVE、漏洞扫描发现和密钥泄露响应。
+Use for security advisories, dependency CVEs, scanner findings and exposed credentials. General defects use `bug-fix`.
 
-一般缺陷使用 `bug-fix`。本技能仅在触发原因是安全公告、漏洞扫描发现或密钥泄露事件时使用。
+## 1. Validate and scope
 
-## 1. 核实公告真实性
+Confirm advisory source (CVE/GHSA/internal report/Dependabot), affected installed versions and reachability under current configuration. Record unreachable paths and residual risk; absence of a call in one test is not proof of universal non-reachability.
 
-执行修复前：
+Identify affected versions/environments, public/internal/build-only attack surface, data or credentials at risk and existing mitigations before choosing a remedy.
 
-- 确认公告来源（CVE、GHSA、内部报告或 Dependabot 告警）；
-- 确认公告适用于当前使用的版本；
-- 确认当前配置可触达漏洞代码路径。
+## 2. Choose the owning remedy
 
-依赖漏洞代码未被调用时，不需要紧急修复；记录评估结果。
+For exposed credentials, revoke/rotate through an authorized interface and repair the exposure path. For injection, validate at input boundaries and apply sink-specific safe handling. For authentication bypass, repair authorization at its owner. For CVEs, choose the smallest verified fixed version; for logic defects, repair the canonical owner. Do not expand attack surface or add unneeded trust boundaries.
 
-## 2. 评估影响范围
+## 3. Dependency updates
 
-识别：
+Prefer the smallest fixed patch/minor change satisfying the advisory. Record why the chosen version is fixed, verify consumers before crossing a major version, check transitive conflicts and regenerate the declared lock files. If the smallest fixed version is unavailable, record the gap and next option's risk.
 
-- 受影响的版本和环境；
-- 暴露的攻击面（公开 endpoint、内部 API 或仅构建时可用）；
-- 面临风险的数据（用户数据、密钥、凭证或审计记录）；
-- 已有缓解措施（WAF、网络策略、上游输入校验）。
+## 4. Input and output handling
 
-选择修复方案前先记录范围。
+Use typed validation/allowlists, parameterized queries and safe argument APIs. Never concatenate untrusted input into SQL or shell code. Encode output at the rendering boundary and trace all entrances to the vulnerable sink. A payload denylist alone is not a root-cause fix.
 
-## 3. 按优先级选择修复方案
+## 5. Credential exposure
 
-```text
-密钥泄露         → 先轮换凭证，再修复泄露路径
-注入（SQLi/XSS/命令） → 在输入来源处验证并清理
-认证绕过         → 在所属边界修复授权校验
-依赖 CVE         → 采用最小版本升级（见第 4 节）
-逻辑缺陷         → 在责任位置修复根因
-```
+Promptly revoke/rotate exposed credentials, update consumers, inspect authorized history scans and follow the existing approved history-cleanup procedure where needed. Do not extract secrets, invent rotation success or infer destructive history-rewrite permission. If rotation access is unavailable, report the urgent blocker and continue the independently safe leak-path fix; do not leave the code exposure unfixed solely because revocation is externally blocked. Completion must still disclose unresolved credential exposure.
 
-不得使用会扩大攻击面或引入新信任边界的修复方式。
+## 6. Verification and disclosure
 
-## 4. 最小版本升级
+Use safe, scoped regression cases at the vulnerable seam, demonstrate pre-fix failure/post-fix success and run affected tests without weakening security assertions. Follow disclosure/embargo policy; use advisory IDs rather than unpublished exploit detail in public PRs/commits/issues.
 
-处理依赖漏洞时：
-
-- 优先选择能满足公告的最小版本变更（patch 优于 minor，minor 优于 major）；
-- 记录所选版本，以及该版本如何满足公告要求；
-- 未验证完整消费者范围时，不要跨 major 版本升级；
-- 检查升级是否引入传递依赖冲突；
-- 确认锁文件变更与声明的触发路径一致。
-
-最小 patch 版本不可用时，说明缺口和使用下一个可用版本的风险。
-
-## 5. 验证污点来源
-
-处理注入类漏洞（SQLi、XSS、命令注入、路径穿越）时：
-
-- 在输入边界验证并清理，不要只在消费点处理；
-- 使用类型化校验或 allow-list，不要用正则 deny-list；
-- 参数化查询，不要把用户输入拼接进 SQL 或 shell 命令；
-- 在渲染边界编码输出；
-- 确认修复覆盖漏洞汇聚点的所有入口。
-
-只阻止已知载荷的 deny-list 不是修复。新载荷会绕过它。
-
-## 6. 轮换密钥
-
-漏洞涉及已暴露凭证时：
-
-1. 在提交修复前先轮换已暴露凭证；
-2. 撤销旧令牌、密钥或密码；
-3. 更新所有使用新凭证的消费者；
-4. 扫描仓库历史中的密钥，并按要求清除；
-5. 修复泄露凭证的代码路径。
-
-旧凭证仍有效时，不得提交泄露路径修复。
-
-## 7. 回归保护
-
-- 添加能触发漏洞的测试（在接缝处验证 PoC）；
-- 确认测试在修复前失败、修复后通过；
-- 运行全部受影响测试，不得引入回归；
-- 不得通过屏蔽或削弱现有安全测试获得绿色结果。
-
-## 8. 协调披露
-
-漏洞尚未公开时：
-
-- 遵循项目披露政策；
-- embargo 结束前，不要在 PR 描述、commit 消息或公开 Issue 中发布详情；
-- 只用公告 ID 引用漏洞，不披露利用细节。
-
-## 9. 完成标准
-
-满足以下条件后，安全修复才算完成：
-
-- 已记录公告真实性和影响范围；
-- 在责任边界修复了根因；
-- 已应用最小版本升级或污点来源修复；
-- 适用时已轮换凭证；
-- 回归测试覆盖漏洞触发方式；
-- 没有削弱现有安全测试；
-- 遵守披露约束。
+Completion requires validated scope, owner-level remedy, verified minimal update/input handling, applicable credential revocation, regression protection and compliance with disclosure constraints. Missing rotation is unresolved, not a passed check.

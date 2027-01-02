@@ -1,61 +1,26 @@
 ---
 name: release-verify
-description: 核验发布源码身份、CI 证据、清单、产物、校验和、许可、发布状态和回滚行为。
+description: Verify release source, contracts, artifacts, checksums, publication and recovery.
 domain: coding
 operations: [release]
 ---
 
-# 验证发布
+# Verify releases
 
-发布前后使用本技能。
+Use before and after an authorized release.
 
-## 1. 核验源码身份
+## 1. Source and contract
 
-确认：
+Verify source repository, immutable SHA, intended branch/tag relationship and required CI for that exact SHA. Do not publish from an ambiguous moving ref when policy requires immutable identity.
 
-- 源码仓库；
-- 不可变源码 SHA；
-- 预期分支与 tag 的关系；
-- 针对该 SHA 的必需 CI 证据。
+Read the central declaration for release identity, source branch, channel, version and tag; do not infer channels from branch names or default branches. Verify release key, semantic version, tag format, release name/notes, prerelease flag, target repository and license metadata.
 
-策略要求不可变提交时，不得从含义不明确且会移动的引用发布。
+## 2. Artifacts
 
-## 2. 核验发布合同
+Verify each expected filename exists, nonzero size where applicable, SHA-256 matches the manifest and no unexplained replacement occurred. After upload, reread published metadata, redownload where required, recheck digests and confirm tag/release point to the intended source/version. Upload success alone does not establish integrity.
 
-验证：
+## 3. Failure and cross-repository boundary
 
-- 发布密钥；
-- 语义版本；
-- tag 格式；
-- Release 名称和说明；
-- prerelease 标记；
-- 目标仓库；
-- 许可元数据。
+Follow the existing authorized rollback contract for partial state; do not leave apparently valid tags/releases pointing at incomplete artifacts. If recovery cannot execute, report the exact remaining state and blocker without claiming success.
 
-## 3. 核验产物
-
-逐项核验：
-
-- 预期名称的文件存在；
-- 适用时，文件大小不为零；
-- SHA256 与清单一致；
-- 没有未说明地替换其他产物。
-
-## 4. 核验发布结果
-
-上传后：
-
-- 再次读取已发布元数据；
-- 发布流程要求时重新下载产物；
-- 再次核验 SHA256；
-- 确认 tag 和 Release 指向预期源码及版本。
-
-发布成功本身不能证明产物完整。
-
-## 5. 失败处理
-
-发布尝试只创建了部分状态时，遵循仓库回滚合同。不得留下看似有效、却指向不完整产物的 tag 或 Release。
-
-## 6. 跨仓库发布
-
-源码仓库与分发仓库不同时，核验合同双方。源码仓库构建并证明产物来源；中央发布权威负责验证和发布；分发仓库不得成为程序逻辑的来源。
+When source and distribution repositories differ, verify both contracts. Source builds and attests provenance; the central publishing authority validates/publishes; distribution must not become the source of program logic. Do not run a production release merely to obtain audit evidence.
