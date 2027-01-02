@@ -104,19 +104,32 @@ test("real private sandbox stages authorized publication without private key or 
       "fongap-labs/synthetic-target": ["release-target", "pr"],
     };
     const output = join(root, "validation-output");
-    const validated = spawnSync(process.execPath, ["scripts/validate-task-publication.ts"], {
+    const admissionOutput = join(root, "admission-output");
+    const admitted = spawnSync(process.execPath, ["scripts/validate-task-publication.ts", "source-admission"], {
+      env: {
+        ...process.env,
+        SOURCE_REPOSITORY: identity.repository,
+        AW_REPOSITORY_POLICY: JSON.stringify(policy),
+        GITHUB_OUTPUT: admissionOutput,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(admitted.status, 0, admitted.stderr);
+    assert.equal((await readFile(admissionOutput, "utf8")).trim(), "authorized=true");
+    const validated = spawnSync(process.execPath, ["scripts/validate-task-publication.ts", "stage"], {
       env: {
         ...process.env,
         RUNNER_TEMP: publication,
         SOURCE_REPOSITORY: identity.repository,
         TASK_SOURCE_PRIVATE: "true",
-        AW_REPOSITORY_POLICY: JSON.stringify(policy),
+        AW_REPOSITORY_POLICY: "",
+        AW_PUBLICATION_SOURCE_AUTHORIZED: "true",
         GITHUB_OUTPUT: output,
       },
       encoding: "utf8",
     });
     assert.equal(validated.status, 0, validated.stderr);
-    assert.match(await readFile(output, "utf8"), /staged=true/);
+    assert.equal((await readFile(output, "utf8")).trim(), "staged=true");
     const lines = validated.stdout.trim().split("\n");
     assert.equal(lines.filter((line) => line.startsWith("::add-mask::")).length, 3);
     assert.doesNotMatch(
@@ -149,12 +162,28 @@ test("real private sandbox stages authorized publication without private key or 
       ),
       /authenticate|decrypt|authenticity/i
     );
-    const opened = join(root, "publisher-only");
+    const publisherRoot = join(root, "publisher-only");
+    await mkdir(publisherRoot);
+    const opened = join(publisherRoot, "action-worker-publication");
     await openTaskPublication(encrypted, identity, keys.privateKey, opened);
     assert.equal(
       await readFile(join(opened, "payload", "report.txt"), "utf8"),
       "PRIVATE_PUBLICATION_SENTINEL\n"
     );
+    const publisherOutput = join(root, "publisher-output");
+    const authorized = spawnSync(process.execPath, ["scripts/validate-task-publication.ts"], {
+      env: {
+        ...process.env,
+        RUNNER_TEMP: publisherRoot,
+        SOURCE_REPOSITORY: identity.repository,
+        TASK_SOURCE_PRIVATE: "true",
+        AW_REPOSITORY_POLICY: JSON.stringify(policy),
+        GITHUB_OUTPUT: publisherOutput,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(authorized.status, 0, authorized.stderr);
+    assert.match(await readFile(publisherOutput, "utf8"), /target_repository=fongap-labs\/synthetic-target/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
