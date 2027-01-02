@@ -5,6 +5,7 @@ import {
   type GovernedBranch,
 } from "../../scripts/branch-publication-policy.ts";
 import { chartRows, asset, owned } from "./composition.ts";
+import { isDshHeadRef, parseMirrorSnapshot } from "../../scripts/dsh-mirror-identity.ts";
 import type { Language } from "./languages.ts";
 import { git, version } from "./languages.ts";
 
@@ -35,6 +36,7 @@ const xml = (v: string) =>
     .replaceAll('"', "&quot;");
 type Api = (path: string) => {
   sha?: string;
+  default_branch?: string;
   tree?: { sha: string };
   object?: { type: string; sha: string };
   status?: string;
@@ -54,6 +56,7 @@ export type Kernel = {
   commits: number | null;
   languages: Language[];
   hasReleaseNotes?: boolean;
+  upstreamRef?: string;
 };
 export type DahKernel = Kernel & {
   baseline: string;
@@ -120,7 +123,9 @@ function validate(s: EngineStatus) {
   requireKernel(s.dah, "engine/dah");
   if (
     s.dah.source !== s.dah.sha ||
-    !s.dsh.version ||
+    (s.dsh.upstreamRef === undefined
+      ? !validVersion(s.dsh.version)
+      : !isDshHeadRef(s.dsh.upstreamRef) || s.dsh.version !== null || s.dsh.hasReleaseNotes === true) ||
     !validSha(s.dah.baseline) ||
     typeof s.dah.published !== "boolean" ||
     (s.dah.published
@@ -179,35 +184,29 @@ function lockAt(dir: string, main: string) {
 }
 function mirrorIdentity(dir: string, snapshot: string, api: Api) {
   const message = git(dir, ["show", "-s", "--format=%B", snapshot]);
-  const field = (key: string) => {
-    const matches = message
-      .split("\n")
-      .filter((line) => line.startsWith(key + ": "));
-    if (matches.length !== 1) throw Error("Invalid mirror snapshot metadata");
-    return matches[0]!.slice(key.length + 2);
-  };
   const tree = git(dir, ["rev-parse", `${snapshot}^{tree}`]).trim();
-  const version = field("Upstream-Version"),
-    tag = field("Upstream-Tag"),
-    source = field("Upstream-Commit");
-  if (
-    field("Snapshot-Format") !== "delta-dsh-engine-v1" ||
-    field("Upstream-Repository") !== upstream ||
-    !validVersion(version) ||
-    tag !== "dsh-v" + version ||
-    !validSha(source) ||
-    field("Upstream-Tree") !== tree
-  )
-    throw Error("Invalid mirror source identity");
+  const parents = git(dir, ["show", "-s", "--format=%P", snapshot]).trim().split(/\s+/u).filter(Boolean);
+  const identity = parseMirrorSnapshot({ sha: snapshot, parents, commit: { message, tree: { sha: tree } } });
+  const source = identity.sha;
   const official = api(`repos/${upstream}/git/commits/${source}`);
+  if (official.sha !== source || official.tree?.sha !== tree) throw Error("Upstream mirror tree mismatch");
+  if ("ref" in identity) {
+    const branch = identity.ref.slice("refs/heads/".length);
+    if (api(`repos/${upstream}`).default_branch !== branch) throw Error("Upstream mirror default branch mismatch");
+    const current = api(`repos/${upstream}/git/ref/${identity.ref.slice("refs/".length)}`).object;
+    if (current?.type !== "commit" || !validSha(current.sha)) throw Error("Upstream mirror HEAD unavailable");
+    if (current.sha !== source && api(`repos/${upstream}/compare/${source}...${current.sha}`).status !== "ahead") {
+      throw Error("Upstream mirror HEAD ancestry mismatch");
+    }
+    return { tree, version: null, source, hasReleaseNotes: false, upstreamRef: identity.ref };
+  }
+  const { tag, version } = identity;
   let tagRef = api(`repos/${upstream}/git/ref/tags/${tag}`).object;
   for (let i = 0; tagRef?.type === "tag" && i < 4; i++) {
     if (!validSha(tagRef.sha)) throw Error("Invalid upstream tag object");
     tagRef = api(`repos/${upstream}/git/tags/${tagRef.sha}`).object;
   }
   if (
-    official.sha !== source ||
-    official.tree?.sha !== tree ||
     tagRef?.type !== "commit" ||
     tagRef.sha !== source
   )
@@ -446,8 +445,8 @@ export function engineChart(s: EngineStatus) {
       ),
       label(101, i === 0 ? "上游镜像" : "自研内核", 15, "muted"),
       rule(115),
-      label(138, i === 0 ? "镜像版本" : "研发版本", 15, "muted"),
-      label(172, k.version ?? "未发布", 29, "", true),
+      label(138, i === 0 ? (dsh.upstreamRef ? "上游快照" : "镜像版本") : "研发版本", 15, "muted"),
+      label(172, k.version ?? (i === 0 ? "HEAD" : "未发布"), 29, "", true),
       ...field(
         199,
         i === 0 ? "锁定版本" : "产品接入",
@@ -551,10 +550,10 @@ export function renderRegion(s: EngineStatus, eol = "\n") {
     `<!-- AW_ENGINE_STATUS_V1 ${Buffer.from(JSON.stringify(s)).toString("base64")} -->`,
     "",
     '<div align="center">',
-    `<img src="${engineAsset}" width="860" alt="${xml(`DSH 镜像 ${dsh.version}，锁定 ${lock.version}，同步日期 ${dsh.date.slice(0, 10)}；DAH ${dah.version ?? "未发布"}，未接入，${dah.published ? "发布" : "基线"}日期 ${dah.date.slice(0, 10)}。两内核语言构成。`)}">`,
+    `<img src="${engineAsset}" width="860" alt="${xml(`DSH 镜像 ${dsh.version ?? `${dsh.upstreamRef!.slice("refs/heads/".length)} HEAD`}，锁定 ${lock.version}，同步日期 ${dsh.date.slice(0, 10)}；DAH ${dah.version ?? "未发布"}，未接入，${dah.published ? "发布" : "基线"}日期 ${dah.date.slice(0, 10)}。两内核语言构成。`)}">`,
     "</div>",
     "",
-    `锁定版本以 [engine/lock.json](engine/lock.json) 为准，不代表实际发行。DSH [${dsh.hasReleaseNotes ? "版本说明" : "上游版本"}](https://github.com/${upstream}/${dsh.hasReleaseNotes ? "releases/tag" : "tree"}/dsh-v${dsh.version}) · [提交](https://github.com/${upstream}/commit/${dsh.source})${dsh.previous ? ` · ${diffCell(dsh, upstream)}` : ""}；DAH ${dah.published ? `[版本说明](https://github.com/${delta}/releases/tag/${dah.releaseTag}) · [提交](https://github.com/${delta}/commit/${dah.sha})${dah.previous ? ` · ${diffCell(dah, delta)}` : ""}` : `未发布期间展示[固定研发基线](https://github.com/${delta}/commit/${dah.sha})`}。语言占比按中央统计规则计算，低于 0.1% 合并为 Other。`,
+    `锁定版本以 [engine/lock.json](engine/lock.json) 为准，不代表实际发行。DSH ${dsh.upstreamRef ? `[上游快照（${dsh.upstreamRef.slice("refs/heads/".length)} HEAD）](https://github.com/${upstream}/commit/${dsh.source})` : `[${dsh.hasReleaseNotes ? "版本说明" : "上游版本"}](https://github.com/${upstream}/${dsh.hasReleaseNotes ? "releases/tag" : "tree"}/dsh-v${dsh.version}) · [提交](https://github.com/${upstream}/commit/${dsh.source})`}${dsh.previous ? ` · ${diffCell(dsh, upstream)}` : ""}；DAH ${dah.published ? `[版本说明](https://github.com/${delta}/releases/tag/${dah.releaseTag}) · [提交](https://github.com/${delta}/commit/${dah.sha})${dah.previous ? ` · ${diffCell(dah, delta)}` : ""}` : `未发布期间展示[固定研发基线](https://github.com/${delta}/commit/${dah.sha})`}。语言占比按中央统计规则计算，低于 0.1% 合并为 Other。`,
     "",
     engineEnd,
   ];
