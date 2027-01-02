@@ -178,6 +178,10 @@ test("task execution has no GitHub App writer and publication runs on a fresh pr
     false
   );
   assert.ok(execute.steps.some((step) => step.name === "Upload encrypted task publication"));
+  const stage = execute.steps.find((step) => step.name === "Validate staged publication");
+  assert.equal((stage as { run?: string } | undefined)?.run, "node scripts/validate-task-publication.ts stage");
+  assert.equal(stage?.env?.AW_PUBLICATION_SOURCE_AUTHORIZED, "${{ needs.validate.outputs.publication_source_authorized }}");
+  assert.doesNotMatch(JSON.stringify(execute), /AW_REPOSITORY_POLICY/);
   const mint = publish.steps.find((step) => step.name === "Mint target publication App token");
   assert.equal(mint?.with?.["permission-contents"], "write");
   assert.equal(mint?.with?.["permission-pull-requests"], "write");

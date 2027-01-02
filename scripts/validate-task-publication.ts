@@ -4,6 +4,7 @@ import { join, relative, sep } from "node:path";
 import { governedBranch, readBranchPolicy, resolveOrdinaryTargetBranch } from "./branch-publication-policy.ts";
 import { GithubReader, isJsonRecord } from "./github-api.ts";
 import {
+  hasRepositoryCapability,
   parseRepositoryPolicy,
   readRepositoryPolicyText,
   validateRepositoryCapability,
@@ -92,6 +93,16 @@ async function validatePayload(root: string, current = root): Promise<number> {
   return count;
 }
 
+function readPublicationPolicy() {
+  const rawPolicy = readRepositoryPolicyText();
+  if (!rawPolicy) {
+    throw new CliError("::error::AW_REPOSITORY_POLICY is required for task publication.", 65);
+  }
+  return parseRepositoryPolicy(
+    parseJson(rawPolicy, "::error::AW_REPOSITORY_POLICY must be valid JSON.", 65)
+  );
+}
+
 async function main(): Promise<void> {
   if (process.argv[2] === "select-target") {
     const repository = process.argv[3] ?? "";
@@ -118,9 +129,23 @@ async function main(): Promise<void> {
     );
     return;
   }
-  const runnerTemp = process.env.RUNNER_TEMP ?? "";
+  const mode = process.argv[2] ?? "authorize";
+  if (!["authorize", "stage", "source-admission"].includes(mode) ||
+      process.argv.length > (mode === "authorize" && process.argv[2] === undefined ? 2 : 3)) {
+    throw new CliError("::error::Invalid task publication validation mode.", 64);
+  }
   const sourceRepository = process.env.SOURCE_REPOSITORY ?? "";
-  if (!runnerTemp || !sourceRepository) {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(sourceRepository)) {
+    throw new CliError("::error::Task publication source identity is invalid.", 65);
+  }
+  if (mode === "source-admission") {
+    const authorized = hasRepositoryCapability(sourceRepository, readPublicationPolicy(), "release-source");
+    await appendLines(process.env.GITHUB_OUTPUT, [`authorized=${authorized}`]);
+    console.log("Task publication source admission assessed.");
+    return;
+  }
+  const runnerTemp = process.env.RUNNER_TEMP ?? "";
+  if (!runnerTemp) {
     throw new CliError("::error::Task publication runtime context is missing.", 65);
   }
 
@@ -160,13 +185,6 @@ async function main(): Promise<void> {
     await handle.close();
   }
 
-  const rawPolicy = readRepositoryPolicyText() ?? "";
-  if (!rawPolicy) {
-    throw new CliError("::error::AW_REPOSITORY_POLICY is required for task publication.", 65);
-  }
-  const policy = parseRepositoryPolicy(
-    parseJson(rawPolicy, "::error::AW_REPOSITORY_POLICY must be valid JSON.", 65)
-  );
   const manifest = validateManifest(
     parseJson(manifestBytes, "::error::Task publication manifest is not valid JSON.", 66)
   );
@@ -178,9 +196,19 @@ async function main(): Promise<void> {
       console.log(`::add-mask::${escaped}`);
     }
   }
-  validateRepositoryCapability(sourceRepository, policy, "release-source");
-  validateRepositoryCapability(manifest.target_repository, policy, "release-target");
-  validateRepositoryCapability(manifest.target_repository, policy, "pr");
+  if (mode === "stage") {
+    // Only the protected validation job determines the early source admission.
+    // A staged artifact is untrusted and conveys no destination authority.
+    if (process.env.AW_PUBLICATION_SOURCE_AUTHORIZED !== "true") {
+      throw new CliError("::error::Task publication source admission is missing or denied.", 77);
+    }
+  } else {
+    // Every protected publisher must independently read current protected policy.
+    const policy = readPublicationPolicy();
+    validateRepositoryCapability(sourceRepository, policy, "release-source");
+    validateRepositoryCapability(manifest.target_repository, policy, "release-target");
+    validateRepositoryCapability(manifest.target_repository, policy, "pr");
+  }
 
   const payloadDir = join(root, "payload");
   const payloadStats = await lstat(payloadDir).catch(() => null);
@@ -192,6 +220,12 @@ async function main(): Promise<void> {
     throw new CliError("::error::Task publication payload is empty.", 66);
   }
 
+  if (mode === "stage") {
+    // No target scope or writer inputs leave the unprivileged validation step.
+    await appendLines(process.env.GITHUB_OUTPUT, ["staged=true"]);
+    console.log("Task publication staged for encrypted transfer; protected authorization is pending.");
+    return;
+  }
   await appendLines(process.env.GITHUB_OUTPUT, [
     "staged=true",
     `target_repository=${manifest.target_repository}`,

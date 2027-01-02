@@ -45,6 +45,7 @@ jobs:
       private_outbound_private_secret: ${{ steps.private_key_plan.outputs.outbound_private_secret }}
       private_inbound_fingerprint: ${{ steps.private_key_plan.outputs.inbound_fingerprint }}
       private_outbound_fingerprint: ${{ steps.private_key_plan.outputs.outbound_fingerprint }}
+      publication_source_authorized: ${{ steps.publication_source.outputs.authorized }}
 
     steps:
       - name: Mask task identifiers in public logs
@@ -126,6 +127,12 @@ jobs:
           OPERATION: ${{ steps.payload.outputs.operation }}
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-task-source "$REPOSITORY" "$BOOTSTRAP_REF" "$TARGET_BRANCH"
+
+      - name: Resolve task publication source admission
+        id: publication_source
+        env:
+          SOURCE_REPOSITORY: ${{ steps.payload.outputs.repository }}
+        run: node scripts/validate-task-publication.ts source-admission
 
       - name: Preflight task Secret declarations and central ceiling
         env:
@@ -692,7 +699,8 @@ jobs:
         id: publication
         env:
           SOURCE_REPOSITORY: ${{ github.event.client_payload.repository }}
-        run: node scripts/validate-task-publication.ts
+          AW_PUBLICATION_SOURCE_AUTHORIZED: ${{ needs.validate.outputs.publication_source_authorized }}
+        run: node scripts/validate-task-publication.ts stage
 
       - name: Seal staged publication for isolated publisher
         if: steps.publication.outputs.staged == 'true'
@@ -939,8 +947,9 @@ jobs:
           RUNNER_TEMP: ${{ github.workspace }}/private-publication
           SOURCE_REPOSITORY: ${{ github.event.client_payload.repository }}
           TASK_SOURCE_PRIVATE: "true"
-        run: node scripts/validate-task-publication.ts
-      - name: Seal approved private publication before leaving task Runner
+          AW_PUBLICATION_SOURCE_AUTHORIZED: ${{ needs.validate.outputs.publication_source_authorized }}
+        run: node scripts/validate-task-publication.ts stage
+      - name: Seal staged private publication before leaving task Runner
         id: private_seal_publication
         if: steps.private_publication.outputs.staged == 'true'
         continue-on-error: true
@@ -953,7 +962,7 @@ jobs:
           node scripts/task-publication-envelope.ts seal \
             "$AW_TASK_PUBLICATION_ROOT/action-worker-publication" \
             "$RUNNER_TEMP/task-publication/sealed.json"
-      - name: Upload only encrypted approved private publication
+      - name: Upload only encrypted staged private publication
         id: private_upload_publication
         if: steps.private_seal_publication.outcome == 'success'
         continue-on-error: true
