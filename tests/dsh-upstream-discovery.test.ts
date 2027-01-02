@@ -309,7 +309,7 @@ test("production discovery and mirror share the same public immutable Git proof,
   const discovery = readFileSync("scripts/dsh-upstream-discovery.ts", "utf8");
   const mirror = readFileSync("scripts/dsh-mirror-reconcile.ts", "utf8");
   assert.match(discovery, /const upstreamReader = upstreamGitCommitReader\(\);/u);
-  assert.match(mirror, /import \{ compareDshVersions, upstreamGitCommitReader \} from "\.\/dsh-upstream-discovery\.ts";/u);
+  assert.match(mirror, /import \{ upstreamGitCommitReader \} from "\.\/dsh-upstream-discovery\.ts";/u);
   assert.match(mirror, /const upstreamReader = upstreamGitCommitReader\(\);/u);
   assert.doesNotMatch(discovery, /const upstreamReader = new GithubReader/u);
   const reader = upstreamGitCommitReader();

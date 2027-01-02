@@ -900,17 +900,6 @@ jobs:
           permission-actions: read
           permission-pull-requests: read
 
-      - name: Discover configured DSH releases and persist tag history
-        if: steps.recovery_trigger.outputs.run == 'true'
-        id: dsh_discovery
-        env:
-          AW_STATE_NAMESPACE: ${{ github.repository }}
-          AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
-          AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}
-          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
-          AW_DSH_TARGET_READ_TOKEN: ${{ steps.dsh_target_app.outputs.token }}
-        run: node scripts/dsh-upstream-discovery.ts
-
       - name: Mint DSH candidate pull request token
         if: steps.recovery_trigger.outputs.run == 'true'
         id: dsh_write_app
@@ -933,6 +922,17 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ steps.dsh_scope.outputs.repository_name }}
           permission-actions: write
+
+      - name: Discover configured DSH releases and persist tag history
+        if: steps.recovery_trigger.outputs.run == 'true'
+        id: dsh_discovery
+        env:
+          AW_STATE_NAMESPACE: ${{ github.repository }}
+          AW_STATE_READ_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATE_WRITE_TOKEN: ${{ steps.state_app.outputs.token }}
+          AW_STATUS_KEYRING: ${{ secrets.AW_STATUS_KEYRING }}
+          AW_DSH_TARGET_READ_TOKEN: ${{ steps.dsh_target_app.outputs.token }}
+        run: node scripts/dsh-upstream-discovery.ts
 
       - name: Open one governed DSH candidate pull request
         if: steps.recovery_trigger.outputs.run == 'true'
@@ -959,13 +959,10 @@ jobs:
         run: node scripts/dsh-upstream-report-consumer.ts
 
       - name: Reconcile pure DSH engine mirror
-        if: always() && steps.dsh_discovery.outcome == 'success' && steps.dsh_actions_app.outcome == 'success'
+        if: ${{ !cancelled() && steps.recovery_trigger.outputs.run == 'true' && steps.dsh_target_app.outcome == 'success' && steps.dsh_actions_app.outcome == 'success' }}
         env:
           AW_DSH_TARGET_READ_TOKEN: ${{ steps.dsh_target_app.outputs.token }}
           AW_DSH_TARGET_ACTIONS_TOKEN: ${{ steps.dsh_actions_app.outputs.token }}
-          DSH_MIRROR_TAG: ${{ steps.dsh_discovery.outputs.mirror_tag }}
-          DSH_MIRROR_VERSION: ${{ steps.dsh_discovery.outputs.mirror_version }}
-          DSH_MIRROR_SHA: ${{ steps.dsh_discovery.outputs.mirror_sha }}
         run: node scripts/dsh-mirror-reconcile.ts
 
       - name: Reconcile changed Delta engine status
