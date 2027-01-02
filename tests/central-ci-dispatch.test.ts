@@ -11,7 +11,9 @@ test("PR preflight refreshes a stable head missing the current base even when Gi
     governance.indexOf("- name: Check PR mergeability before expensive CI"),
     governance.indexOf("- name: Mint PR branch refresh token")
   );
-  assert.match(preflight, /pr-merge-preflight[\s\S]*compare\/\$BASE_SHA\.\.\.\$HEAD_SHA/);
+  assert.match(preflight, /pr-merge-preflight[\s\S]*git\/ref\/heads\/\$ref_path/);
+  assert.match(preflight, /compare\/\$live_base_sha\.\.\.\$HEAD_SHA/);
+  assert.doesNotMatch(preflight, /compare\/\$BASE_SHA\.\.\.\$HEAD_SHA/);
   assert.match(preflight, /behind\|diverged\) echo 'needs_refresh=true'/);
   assert.match(preflight, /\.head\.sha == \$head[\s\S]*\.base\.sha == \$base/);
   assert.match(preflight, /\.draft == false and \.head\.repo\.full_name == \$repo/);
