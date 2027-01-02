@@ -251,7 +251,7 @@ test("removed compatibility exception requires an authorized alignment proposal"
       engines: { node: target },
       packageManager: "pnpm@11.29.1",
       devDependencies: {
-        typescript: "7.0.2",
+        typescript: "7.1.2",
         "@typescript/native": "npm:typescript@7.0.2",
       },
     },
