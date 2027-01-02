@@ -1,7 +1,6 @@
 //! Rust implementation of CI failure classification.
 //!
-//! The TypeScript rules are recorded as a corpus; this module reproduces the
-//! same classification, summaries and Markdown output.
+//! The recorded corpus preserves compatibility with the retired TypeScript diagnostics.
 
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -62,6 +61,8 @@ pub struct FailedStep {
     pub job: String,
     pub step: String,
     pub kind: String,
+    // Preserve the signed retry identity when a more precise diagnosis is added.
+    pub retry_identity_kind: String,
     pub severity: Severity,
     pub recoverability: Recoverability,
     pub evidence: Evidence,
@@ -84,6 +85,13 @@ struct Rule {
     recoverability: Recoverability,
     recommendation: &'static str,
     pattern: Regex,
+    legacy_pattern: Option<Regex>,
+}
+
+impl Rule {
+    fn legacy_matches(&self, text: &str) -> bool {
+        self.legacy_pattern.as_ref().unwrap_or(&self.pattern).is_match(text)
+    }
 }
 
 fn rules() -> Vec<Rule> {
@@ -92,7 +100,14 @@ fn rules() -> Vec<Rule> {
         severity,
         recoverability,
         recommendation,
-        pattern: Regex::new(&format!("(?i){pattern}")).expect("rule regex"),
+        pattern: Regex::new(&format!("(?i){}", if kind == "dependency" {
+            // A Gradle ensureResolved/ResourceResolver stack frame is not npm ERESOLVE.
+            pattern.replace("ERESOLVE", r"\bERESOLVE\b")
+        } else {
+            pattern.to_string()
+        })).expect("rule regex"),
+        legacy_pattern: (kind == "dependency")
+            .then(|| Regex::new(&format!("(?i){pattern}")).expect("legacy identity regex")),
     };
     vec![
         make("credential_missing", Severity::High, Recoverability::DoNotRetry,
@@ -131,6 +146,32 @@ fn rules() -> Vec<Rule> {
     ]
 }
 
+// These exact, emitted error lines supplement the original rules. In particular,
+// do not treat a printed shell command or a bare numeric 429 as error evidence.
+fn exact_rules() -> Vec<Rule> {
+    let make = |kind, severity, recoverability, recommendation, pattern: &str| Rule {
+        kind,
+        severity,
+        recoverability,
+        recommendation,
+        pattern: Regex::new(&format!(
+            r"(?im)^(?:\d{{4}}-\d\d-\d\dT[^ \r\n]+Z[ \t]+)?[ \t]*(?:##\[error\])?[ \t]*(?:{pattern})[ \t]*\r?$"
+        )).expect("exact evidence regex"),
+        legacy_pattern: None,
+    };
+    vec![
+        make("governance_conflict", Severity::Medium, Recoverability::DoNotRetry,
+            "Correct the named governance violation; retain the existing rule and rerun the required gate.",
+            r"Change title type must be one of: feat, fix, chore\.|SOURCE_FILE_CAPACITY .+: \d+ > \d+ bytes\.|SOURCE_TREE_CAPACITY: \d+ > \d+ bytes\."),
+        make("evidence_missing", Severity::High, Recoverability::DoNotRetry,
+            "Recover and validate the original evidence at its owning scope; never substitute an unrelated successful check.",
+            r"Missing CI Evidence: .+|Private branch CI evidence is missing, stale or incomplete\.|Repair CI Evidence is missing, skipped, untrusted or failed\.|SOURCE_CAPACITY_READ_ERROR: cannot verify the exact committed Git tree\."),
+        make("api_rate_limit", Severity::Low, Recoverability::SafeRetry,
+            "Retry within the task budget after the server-provided rate-limit delay.",
+            r"(?:> |Caused by: org\.gradle\.internal\.resource\.HttpErrorStatusCodeException: )?Received status code 429 from server: Too Many Requests"),
+    ]
+}
+
 fn fallback_kind(label: &str) -> Option<&'static str> {
     let has = |pattern: &str| Regex::new(&format!("(?i){pattern}")).expect("fallback regex").is_match(label);
     if has("secret|security|attestation|provenance|signature") {
@@ -159,6 +200,7 @@ fn finding(job: &str, step: &str, rule: &Rule, evidence: Evidence) -> FailedStep
         job: job.to_string(),
         step: step.to_string(),
         kind: rule.kind.to_string(),
+        retry_identity_kind: rule.kind.to_string(),
         severity: rule.severity,
         recoverability: if evidence == Evidence::JobLog {
             rule.recoverability
@@ -175,19 +217,35 @@ fn finding(job: &str, step: &str, rule: &Rule, evidence: Evidence) -> FailedStep
     }
 }
 
-/// Mirrors `classifyFailure`.
 pub fn classify_failure(job: &str, step: &str, error_text: &str) -> FailedStep {
+    classify_failure_with_log(job, step, error_text, error_text)
+}
+
+fn classify_failure_with_log(job: &str, step: &str, error_text: &str, raw_log: &str) -> FailedStep {
     let detail = error_text.trim();
-    if !detail.is_empty() {
-        for rule in rules() {
-            if rule.pattern.is_match(detail) {
-                return finding(job, step, &rule, Evidence::JobLog);
-            }
+    if !detail.is_empty() || !raw_log.trim().is_empty() {
+        let known = rules();
+        let legacy = known.iter().find(|rule| rule.legacy_matches(detail));
+        let actual = known.iter().find(|rule| rule.pattern.is_match(detail));
+        let exact = exact_rules();
+        let supplemental = exact.iter().find(|rule| rule.pattern.is_match(raw_log));
+        // Keep any established deterministic failure ahead of transient evidence.
+        let selected = actual.filter(|rule| rule.recoverability == Recoverability::DoNotRetry)
+            .or_else(|| supplemental.filter(|rule| rule.recoverability == Recoverability::DoNotRetry))
+            .or(actual)
+            .or(supplemental);
+        if let Some(rule) = selected {
+            let mut result = finding(job, step, rule, Evidence::JobLog);
+            // New diagnostic names and a corrected matcher must not reset the
+            // budget for an unchanged source with a previously signed marker.
+            result.retry_identity_kind = legacy.map(|rule| rule.kind).unwrap_or("unknown").to_string();
+            return result;
         }
         return FailedStep {
             job: job.to_string(),
             step: step.to_string(),
             kind: "unknown".to_string(),
+            retry_identity_kind: legacy.map(|rule| rule.kind).unwrap_or("unknown").to_string(),
             severity: Severity::Medium,
             recoverability: Recoverability::Unknown,
             evidence: Evidence::JobLog,
@@ -205,6 +263,7 @@ pub fn classify_failure(job: &str, step: &str, error_text: &str) -> FailedStep {
         job: job.to_string(),
         step: step.to_string(),
         kind: "unknown".to_string(),
+        retry_identity_kind: "unknown".to_string(),
         severity: Severity::Medium,
         recoverability: Recoverability::Unknown,
         evidence: Evidence::Unavailable,
@@ -228,17 +287,17 @@ fn useful_failure_lines(log: &str) -> String {
         r"(?i)##\[error\]|\b(?:Error|Exception|Failed|failure):|\bHTTP\s*(?:401|403|408|429|5\d\d)\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|npm ERR!|AssertionError",
     )
     .expect("annotated regex");
-    let do_not_retry: Vec<Regex> = rules()
+    // Preserve the original line selection for the legacy signed retry identity.
+    let do_not_retry: Vec<Rule> = rules()
         .into_iter()
         .filter(|rule| rule.recoverability == Recoverability::DoNotRetry && rule.kind != "security_gate")
-        .map(|rule| rule.pattern)
         .collect();
     let annotated: Vec<&str> = lines
         .iter()
         .copied()
         .filter(|line| {
             annotated_pattern.is_match(line)
-                || do_not_retry.iter().any(|pattern| pattern.is_match(line))
+                || do_not_retry.iter().any(|rule| rule.legacy_matches(line))
         })
         .collect();
     if annotated.is_empty() {
@@ -262,20 +321,20 @@ pub fn summarize_failures(jobs: &[WorkflowJobFact], logs: &[(u64, String)]) -> V
             .iter()
             .filter(|(_, conclusion)| conclusion.as_deref() == Some("failure"))
             .collect();
-        let error_text = job
-            .id
+        let raw_log = job.id
             .and_then(|id| logs.iter().find(|(key, _)| *key == id))
-            .map(|(_, log)| useful_failure_lines(log))
+            .map(|(_, log)| log.as_str())
             .unwrap_or_default();
+        let error_text = if raw_log.is_empty() { String::new() } else { useful_failure_lines(raw_log) };
         if steps.is_empty() {
-            let mut failure = classify_failure(name, "Unknown failing step", &error_text);
+            let mut failure = classify_failure_with_log(name, "Unknown failing step", &error_text, raw_log);
             failure.job_url = safe_job_url(job.html_url.as_deref());
             failures.push(failure);
             continue;
         }
         for (step_name, _) in steps {
             let label = step_name.as_deref().unwrap_or("Unknown failing step");
-            let mut failure = classify_failure(name, label, &error_text);
+            let mut failure = classify_failure_with_log(name, label, &error_text, raw_log);
             failure.job_url = safe_job_url(job.html_url.as_deref());
             failures.push(failure);
         }

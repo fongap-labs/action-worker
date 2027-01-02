@@ -21,7 +21,7 @@ const activeRunStates = ["queued", "in_progress", "pending", "waiting", "request
 
 export type CiFailureRetryDecision = "retry" | "wait" | "stop";
 
-/** Count all verified retryable failures for the SHA, not only the latest fingerprint. */
+/** Share the verified transient budget and count earlier permanent failures of the same cause. */
 export async function decideCiFailureRetry(
   response: unknown,
   reader: JsonReader,
@@ -81,7 +81,7 @@ export async function decideCiFailureRetry(
   let failureCount = 0;
   for (const status of statuses) {
     const historical = parseCiFailureMarker(originalStatusDescription(status));
-    if (!historical?.retryable) continue;
+    if (!historical || (!historical.retryable && historical.fingerprint !== marker.fingerprint)) continue;
     const runId = trustedControlRunId(getJsonString(status, "target_url"), controlRepository);
     const attempt = statusRunAttempt(status);
     if (!runId || attempt === null) return "stop";

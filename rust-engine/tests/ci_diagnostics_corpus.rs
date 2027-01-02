@@ -18,6 +18,7 @@ fn ci_diagnostics_match_recorded_typescript_outputs() {
         assert_eq!(actual.job, expected["job"].as_str().expect("job"));
         assert_eq!(actual.step, expected["step"].as_str().expect("step"));
         assert_eq!(actual.kind, expected["kind"].as_str().expect("kind"), "case: {job}/{step} {error}");
+        assert_eq!(actual.retry_identity_kind, expected["kind"].as_str().expect("kind"));
         assert_eq!(actual.severity.as_str(), expected["severity"].as_str().expect("severity"));
         assert_eq!(actual.recoverability.as_str(), expected["recoverability"].as_str().expect("recoverability"));
         assert_eq!(actual.evidence.as_str(), expected["evidence"].as_str().expect("evidence"));
@@ -144,7 +145,7 @@ fn early_deterministic_failures_prevent_late_transient_retry() {
         let markers: Vec<_> = findings.iter().map(|finding| CiFailureFinding {
             job: finding.job.clone(),
             step: finding.step.clone(),
-            kind: finding.kind.clone(),
+            kind: finding.retry_identity_kind.clone(),
             recoverability: finding.recoverability.as_str().to_string(),
             evidence: finding.evidence.as_str().to_string(),
         }).collect();
@@ -209,4 +210,87 @@ fn summary_links_only_trusted_job_urls() {
     let summary = markdown_failure_summary(&findings, "fongap-labs/action-worker", "123");
     assert!(summary.contains("[Static analysis](https://github.com/fongap-labs/action-worker/actions/runs/123/job/456)"));
     assert!(!summary.contains("evil.example.org"));
+}
+
+#[test]
+fn exact_governance_and_evidence_failures_remain_non_retryable() {
+    for (detail, kind) in [
+        ("2027-01-02T05:40:02.9919259Z ##[error]Change title type must be one of: feat, fix, chore.", "governance_conflict"),
+        ("SOURCE_FILE_CAPACITY \"large.bin\": 1048577 > 1048576 bytes.", "governance_conflict"),
+        ("SOURCE_TREE_CAPACITY: 15728641 > 15728640 bytes.", "governance_conflict"),
+        ("##[error]Missing CI Evidence: report.json", "evidence_missing"),
+        ("Private branch CI evidence is missing, stale or incomplete.", "evidence_missing"),
+        ("Repair CI Evidence is missing, skipped, untrusted or failed.", "evidence_missing"),
+        ("SOURCE_CAPACITY_READ_ERROR: cannot verify the exact committed Git tree.", "evidence_missing"),
+    ] {
+        let job = failed_job(Some(42), "Change governance", Some("Run"), None);
+        let log = format!("{detail}\n##[error]Process completed with exit code 1.");
+        let findings = summarize_failures(&[job.clone()], &[(42, log)]);
+        assert_eq!(findings[0].kind, kind, "{detail}");
+        assert_eq!(findings[0].recoverability.as_str(), "do_not_retry");
+        assert_eq!(findings[0].retry_identity_kind, "unknown");
+        let mixed_log = format!("{detail}\nError: ECONNRESET");
+        let mixed = summarize_failures(&[job], &[(42, mixed_log)]);
+        assert_eq!(mixed[0].kind, kind);
+        assert_eq!(mixed[0].recoverability.as_str(), "do_not_retry");
+        assert_eq!(mixed[0].retry_identity_kind, "transient_network");
+    }
+    let security = classify_failure("Security", "Run", "attestation verification failed\nMissing CI Evidence: report.json");
+    assert_eq!(security.kind, "security_gate");
+    assert_eq!(security.recoverability.as_str(), "do_not_retry");
+    let echo = classify_failure("Run", "Run", "echo '##[error]Missing CI Evidence: report.json'");
+    assert_eq!(echo.kind, "unknown");
+}
+
+#[test]
+fn real_gradle_rate_limit_does_not_match_npm_dependency_token() {
+    use aw_engine::failure::{ci_failure_marker, CiFailureFinding, MarkerContext};
+    let job = failed_job(Some(42), "Android/TGZ/Worker/OCI", Some("Build"), None);
+    let log = concat!(
+        "2027-01-02T05:01:26.0848702Z                > Received status code 429 from server: Too Many Requests\n",
+        "2027-01-02T05:01:26.1235928Z \tat org.gradle.api.internal.artifacts.configurations.DefaultArtifactCollection.ensureResolved(DefaultArtifactCollection.java:123)\n",
+        "2027-01-02T05:01:26.1387603Z ##[error]Process completed with exit code 75."
+    );
+    let findings = summarize_failures(&[job.clone()], &[(42, log.to_string())]);
+    let actual = &findings[0];
+    assert_eq!(actual.kind, "api_rate_limit");
+    assert_eq!(actual.recoverability.as_str(), "safe_retry");
+    assert_eq!(actual.evidence.as_str(), "job_log");
+    // The prior matcher interpreted the stack frame as ERESOLVE. Keep its
+    // exact signed identity so an old non-retryable attempt still counts.
+    assert_eq!(actual.retry_identity_kind, "dependency");
+    let context = MarkerContext {
+        target_repository: "fongap-labs/example".to_string(),
+        workflow: ".github/workflows/central-ci-dispatch.yml".to_string(),
+        source_sha: "a".repeat(40),
+        repair_operation: "central_ci_retry".to_string(),
+    };
+    let finding = CiFailureFinding {
+        job: actual.job.clone(),
+        step: actual.step.clone(),
+        kind: actual.retry_identity_kind.clone(),
+        recoverability: actual.recoverability.as_str().to_string(),
+        evidence: actual.evidence.as_str().to_string(),
+    };
+    let previous = CiFailureFinding { recoverability: "do_not_retry".to_string(), ..finding.clone() };
+    let old = ci_failure_marker(&[previous], &context, log, 0);
+    let new = ci_failure_marker(&[finding], &context, log, 0);
+    assert!(old.starts_with("N:"));
+    assert!(new.starts_with("R0:"));
+    assert_eq!(old.split_once(':').unwrap().1, new.split_once(':').unwrap().1);
+    for permanent in [
+        "npm ERR! ERESOLVE unable to resolve dependency tree",
+        "AssertionError: expected 2 to equal 3",
+        "##[error]Secret scanning security gate failed",
+    ] {
+        let mixed = summarize_failures(&[job.clone()], &[(42, format!("{permanent}\n{log}"))]);
+        assert_eq!(mixed[0].recoverability.as_str(), "do_not_retry");
+    }
+    let unknown = classify_failure("Run", "Run", "artifact count 429");
+    assert_eq!(unknown.recoverability.as_str(), "unknown");
+    let echo = classify_failure("Run", "Run", "echo 'Received status code 429 from server: Too Many Requests'");
+    assert_eq!(echo.recoverability.as_str(), "unknown");
+    let unresolved = classify_failure("Run", "Run", "at DefaultArtifactCollection.ensureResolved");
+    assert_eq!(unresolved.kind, "unknown");
+    assert_eq!(unresolved.recoverability.as_str(), "unknown");
 }

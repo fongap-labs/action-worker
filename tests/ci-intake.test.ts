@@ -760,6 +760,40 @@ test("central CI shares its three-run budget across transient fingerprints for t
   }
 });
 
+test("main CI retains the same-cause permanent attempts after a more precise transient diagnosis", async () => {
+  const repository = "fongap-labs/ai-gateway";
+  for (const [previous, shouldDispatch] of [
+    [[failureFingerprint], true],
+    [[failureFingerprint, failureFingerprint], false],
+    [["b".repeat(62), failureFingerprint], true],
+  ] as const) {
+    const createdAt = Date.now() - 60 * 60_000;
+    const status = attestFixtureResponseForPath(`repos/${repository}/commits/${shaA}/status`, {
+      statuses: [`R0:${failureFingerprint}`, ...previous.map((fingerprint) => `N:${fingerprint}`)].map(
+        (description, index) => ({
+          context: "CI Evidence",
+          state: "failure",
+          description,
+          target_url: `https://github.com/${controlRepository}/actions/runs/${800 + index}`,
+          created_at: new Date(createdAt - index * 60_000).toISOString(),
+        })
+      ),
+    });
+    let dispatches = 0;
+    let reservations = 0;
+    const result = await scan(
+      { [repository]: ["pr"] },
+      ciFailureReader(repository, shaA, status),
+      async () => { dispatches += 1; },
+      controlRepository,
+      async () => { reservations += 1; }
+    );
+    assert.equal(result.dispatched, shouldDispatch ? 1 : 0);
+    assert.equal(dispatches, shouldDispatch ? 1 : 0);
+    assert.equal(reservations, shouldDispatch ? 1 : 0);
+  }
+});
+
 test("central CI waits for server Retry-After before retrying the same fingerprint", async () => {
   const repository = "fongap-labs/ai-gateway";
   const createdAt = new Date(Date.now() - 60_000).toISOString();
