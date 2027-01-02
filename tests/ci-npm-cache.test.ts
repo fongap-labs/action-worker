@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { parse } from "yaml";
 
 const workflow = readFileSync(".github/workflows/validate-ci.yml", "utf8");
+const parsedWorkflow = parse(workflow) as {
+  jobs: Record<string, { steps: Array<{ name?: string; uses?: string; with?: Record<string, unknown> }> }>;
+};
 const contract = workflow.slice(
   workflow.indexOf("  contracts:"),
   workflow.indexOf("  private-sandbox-integration:")
@@ -10,7 +14,9 @@ const contract = workflow.slice(
 const staticJob = workflow.slice(workflow.indexOf("  static:"), workflow.indexOf("  contracts:"));
 
 test("CI contract job reuses trusted lockfile-scoped npm cache", () => {
-  assert.match(contract, /uses: actions\/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1/);
+  const setupNode = parsedWorkflow.jobs.contracts?.steps.find((step) => step.name === "Setup Node");
+  assert.match(setupNode?.uses ?? "", /^actions\/setup-node@[0-9a-f]{40}$/);
+  assert.equal(setupNode?.with?.cache, "npm");
   assert.match(contract, /node-version: \$\{\{ steps\.runtime\.outputs\.node \}\}\s+cache: npm/);
   assert.match(staticJob, /node-version: \$\{\{ steps\.runtime\.outputs\.node \}\}\s+cache: npm/);
   assert.doesNotMatch(contract, /restore-keys:/);

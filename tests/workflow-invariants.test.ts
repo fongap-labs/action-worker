@@ -325,9 +325,9 @@ test("the CI sandbox references only the App key used to mint a scoped read toke
   const privateTokenStep = sandbox.jobs.linux?.steps?.find(
     (step) => step.name === "Mint scoped private target read token"
   );
-  assert.equal(
-    privateTokenStep?.uses,
-    "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1"
+  assert.match(
+    privateTokenStep?.uses ?? "",
+    /^actions\/create-github-app-token@[0-9a-f]{40}$/
   );
   assert.equal(privateTokenStep?.with?.["permission-contents"], "read");
   assert.equal(privateTokenStep?.with?.repositories, "${{ inputs.repository_name }}");

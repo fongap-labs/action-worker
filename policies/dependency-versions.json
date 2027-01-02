@@ -49,11 +49,11 @@
     },
     "npm:typescript": {
       "class": "engineering",
-      "version": "7.0.2"
+      "version": "7.1.2"
     },
     "npm:@biomejs/biome": {
       "class": "engineering",
-      "version": "2.6.9"
+      "version": "2.6.12"
     },
     "npm:@tauri-apps/cli": {
       "class": "engineering",
@@ -61,7 +61,7 @@
     },
     "npm:ajv": {
       "class": "engineering",
-      "version": "8.17.1"
+      "version": "8.21.0"
     },
     "npm:ajv-formats": {
       "class": "engineering",
@@ -69,7 +69,7 @@
     },
     "npm:@playwright/mcp": {
       "class": "engineering",
-      "version": "0.0.86"
+      "version": "0.0.88"
     },
     "npm:linguist-js": {
       "class": "engineering",
@@ -77,7 +77,7 @@
     },
     "npm:@types/node": {
       "class": "engineering",
-      "version": "26.6.11"
+      "version": "26.6.12"
     },
     "npm:vitest": {
       "class": "engineering",
