@@ -325,6 +325,8 @@ pub fn should_run_ref_ci(
         target_sha,
         control_head_sha,
         &ci_context,
+        now_ms,
+        contract,
         branch_policy,
         authority,
     )? {
@@ -703,10 +705,10 @@ mod tests {
     fn fixture_contract() -> GateContract {
         GateContract {
             contexts: fixture_contexts(),
-            trusted_workflows: std::collections::BTreeMap::from([(
-                "ci_evidence".to_string(),
-                vec![".github/workflows/central-ci-dispatch.yml".to_string()],
-            )]),
+            trusted_workflows: std::collections::BTreeMap::from([
+                ("ci_evidence".to_string(), vec![".github/workflows/central-ci-dispatch.yml".to_string()]),
+                ("ci_failure".to_string(), vec![".github/workflows/central-ci-dispatch.yml".to_string()]),
+            ]),
         }
     }
 
@@ -754,6 +756,7 @@ mod tests {
         run: Value,
         old_sha: String,
         current_sha: String,
+        failure_history: Value,
     }
 
     impl GithubRead for RecoveryReader {
@@ -765,6 +768,8 @@ mod tests {
                 )
             {
                 Ok(serde_json::json!({"status": "ahead"}))
+            } else if path.ends_with("/statuses?per_page=100&page=1") {
+                Ok(self.failure_history.clone())
             } else {
                 Ok(self.run.clone())
             }
@@ -801,11 +806,6 @@ mod tests {
         let controller = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         let old_sha = "cccccccccccccccccccccccccccccccccccccccc";
         let old = control_run(serde_json::json!({"head_sha": old_sha}));
-        let reader = RecoveryReader {
-            run: old,
-            old_sha: old_sha.to_string(),
-            current_sha: controller.to_string(),
-        };
         let failure = serde_json::json!({
             "statuses": [fixture_signed(
                 &authority,
@@ -814,6 +814,12 @@ mod tests {
                 "2026-01-01T00:00:00Z"
             )]
         });
+        let reader = RecoveryReader {
+            run: old,
+            old_sha: old_sha.to_string(),
+            current_sha: controller.to_string(),
+            failure_history: failure["statuses"].clone(),
+        };
         assert!(
             should_run_ref_ci(
                 &failure,
