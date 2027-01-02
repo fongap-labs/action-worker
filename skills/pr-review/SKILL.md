@@ -1,96 +1,37 @@
 ---
 name: pr-review
-description: 审查 Pull Request 的正确性、范围、回归风险、安全、架构、工作流和发布影响。
+description: Review requested behavior and repository standards separately using concrete failure evidence.
 domain: coding
 operations: [review]
 ---
 
-# Pull Request 审查
+# Review pull requests
 
-用于人工或 AI 执行的 Pull Request 审查。
+Use for human or AI review. Review intent/contracts, scope, correctness, regression protection, security, architecture and failure classification in that order.
 
-## 审查顺序
+## 1. Inspect the change
 
-### 1. 意图与合同
+Identify requested behavior, changed files, declared type, affected contracts and required verification. Flag unrelated refactors, duplicate shared logic, speculative compatibility, unnecessary dependency changes and debug/generated artifacts.
 
-确定：
+Follow data flow and failure paths, not syntax alone. Check ownership, prevention of invalid states, boundary cases and deterministic fallbacks. Defect fixes need reproduction or meaningful regression protection; shared behavior needs affected-consumer evidence. Prefer deterministic checks for workflow/governance changes.
 
-- 请求的行为；
-- 修改的文件；
-- 声明的变更类型；
-- 受影响的合同；
-- 必需的验证。
+Check secret exposure, permission expansion, untrusted execution, paths/network, authentication/authorization, artifact integrity and required-gate bypass. Reject duplicate authorities, hidden coupling, repository-name dispatch logic and unsupported abstraction layers.
 
-### 2. 范围
+Classify unrelated failures before requesting unrelated code changes. Actual repository policy determines whether a failed check blocks merging.
 
-指出：
+## 2. Two review dimensions
 
-- 无关重构；
-- 重复的共享逻辑；
-- 推测性兼容；
-- 不必要的依赖变更；
-- 生成物或调试产物。
+Report independently:
 
-### 3. 正确性
+- Intent (spec): Does behavior implement the task/issue requirements? Cite each relevant requirement for missing, incomplete, incorrect or unrequested behavior. State when no specification is available.
+- Standards: Does the change follow documented repository rules? Cite the exact applicable document/rule.
 
-检查数据流和失败路径，不要只看语法。
+Do not rank findings across dimensions; passing one does not imply passing the other.
 
-确认：
+## 3. Findings
 
-- 修改是否落在拥有责任的代码位置？
-- 是否从源头阻止无效状态？
-- 是否覆盖合同暗示的边界情况？
-- 回退行为是否确定？
+Within each dimension, order by severity. Give file/behavior, failure mechanism, impact, minimum correction and required verification. Do not invent findings to fill categories. AI review is advisory and cannot replace required deterministic gates or grant authority.
 
-### 4. 回归保护
+## Sources
 
-缺陷修复必须有复现或回归保护。
-
-共享行为必须提供受影响消费者的证据。
-
-工作流和治理变更尽可能使用确定性检查。
-
-### 5. 安全和信任边界
-
-检查：
-
-- 密钥泄露；
-- 权限扩大；
-- 执行不可信代码；
-- 路径和网络校验；
-- 身份认证与授权；
-- 产物完整性；
-- 绕过必需门禁。
-
-### 6. 架构
-
-拒绝重复权威、隐藏耦合、按仓库名称分支，以及没有明确必要性的新增抽象层。
-
-### 7. 失败分类
-
-只有仓库实际策略认定失败检查为阻塞时，才将其作为阻塞。要求修改无关代码前，先诊断失败是否由 PR 引起。
-
-## 两个审查维度
-
-分别报告以下两个维度：
-
-- **意图（spec）**：修改是否实现来源任务简报或 Issue 的要求？指出缺失或不完整要求、未请求的行为，以及看似完成但实现错误的要求。每个发现都引用对应要求。没有可用规格时，应在报告中说明，不要默默跳过此维度。
-- **标准**：修改是否遵循仓库文档化标准？每项发现都引用相应文档和规则。
-
-不要跨维度为发现排序。修改可能在一个维度通过、另一个维度失败；合并排序会隐藏这种差别。
-
-## 审查结果
-
-在每个维度内按严重程度排列，并说明：
-
-- 具体文件和行为；
-- 失败机制；
-- 影响；
-- 最小修正；
-- 所需验证。
-
-不要为了填满类别而编造发现。
-
-## 来源
-
-将意图和标准分开报告的双维度结构参考了 `mattpocock/skills` 的 `code-review` 技能（MIT License，Copyright (c) 2026 Matt Pocock）。未包含其并行子 Agent 和代码异味清单：本审查保持为单次建议流程，固定清单也容易诱导审查者报告不存在的问题。
+Two-dimensional review adapted from `mattpocock/skills` `code-review` (MIT License, Copyright (c) 2026 Matt Pocock). Parallel subagents and smell inventories are not imported; this remains one advisory review flow.

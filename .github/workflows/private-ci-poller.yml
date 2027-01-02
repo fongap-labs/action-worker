@@ -67,7 +67,7 @@ jobs:
           client-id: ${{ vars.AW_APP_CLIENT_ID }}
           private-key: ${{ secrets.AW_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: delta-suite,app-source,internal-vault
+          repositories: app-private,delta-suite,internal-vault
           permission-actions: read
           permission-checks: read
           permission-contents: read

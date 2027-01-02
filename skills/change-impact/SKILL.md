@@ -1,93 +1,43 @@
 ---
 name: change-impact
-description: 评估共享代码、接口、工作流、策略、发布和跨仓库变更的影响范围。
+description: Identify consumers, compatibility, reversibility and verification for shared changes.
 domain: coding
 operations: [review, build, deploy]
 ---
 
-# 变更影响
+# Assess change impact
 
-修改共享合同、可复用工作流、中央治理、公开 API、配置 Schema 或发布行为前使用本技能。
+Use before changing shared contracts, reusable workflows, central governance, public APIs, configuration schemas or release behavior.
 
-## 1. 明确变更合同
+## 1. State the contract
 
-准确说明变更内容：
+Name the producer, concrete interface/workflow/schema/behavior, consumers and compatibility expectation. Avoid vague labels such as shared code.
 
-```text
-生产者
-接口 / 工作流 / Schema / 行为
-消费者
-兼容性预期
-```
+## 2. Find consumers
 
-不要用“共享代码”等含糊名称代替具体合同。
+Inspect imports/calls, workflow callers, configuration readers, generated artifacts, release consumers, examples, tests and governed repositories. For Action Worker changes, check repositories that depend on the affected central behavior.
 
-## 2. 找出消费者
+## 3. Classify
 
-检查：
+Use UNCHANGED, COMPATIBLE, REQUIRES_UPDATE, BREAKING or UNKNOWN for each consumer. Resolve UNKNOWN before editing where feasible. Retain one authoritative implementation with thin consumers; do not copy logic to cure drift.
 
-- 直接导入和调用；
-- 工作流调用方；
-- 配置读取方；
-- 生成的产物；
-- 发布消费者；
-- 文档示例；
-- 测试；
-- 受管仓库。
+## 4. Map verification
 
-修改 Action Worker 时，明确核对所有依赖该中央行为的仓库。
+For each affected contract, identify owner tests, consumer tests and cross-repository/integration evidence. Run broad checks only where impact or project policy requires them.
 
-## 3. 分类影响
-
-为每个消费者标记：
-
-```text
-UNCHANGED
-COMPATIBLE
-REQUIRES_UPDATE
-BREAKING
-UNKNOWN
-```
-
-可行时，编辑前消除 `UNKNOWN`。
-
-## 4. 保持单一权威
-
-多仓库共享某项行为时，保留一个真值来源，消费者只保留精简调用。
-
-不要将相同逻辑复制到多个仓库来解决跨仓库漂移。
-
-## 5. 验证计划
-
-将每项受影响合同对应到证据：
-
-```text
-合同变更
-→ 所属方测试
-→ 消费方测试
-→ 跨仓库或集成验证
-```
-
-只有影响范围确实需要时才运行大范围检查。
-
-## 6. 记录变更门和影响范围
-
-在报告中记录两个字段：
+## 5. Record reversibility and scope
 
 ```text
 Door: ONE_WAY | TWO_WAY
-Blast radius: 用一个短语说明受影响范围
+Blast radius: <short affected-scope description>
 ```
 
-- `ONE_WAY`：后续提交或回滚无法恢复之前状态。例如删除数据、发布产物、执行破坏性迁移或移除公开接口。
-- `TWO_WAY`：后续提交或回滚可以恢复之前行为。
+ONE_WAY means a later commit or rollback cannot restore the previous state, such as data destruction or an externally published artifact. TWO_WAY means prior behavior can be restored. Record the actual irreversible point and evidence required before crossing it; classify the real operation rather than assuming every interface edit is irreversible.
 
-`ONE_WAY` 变更必须说明不可逆点，以及上线前必须通过的证据。
+## 6. Completion
 
-## 7. 完成标准
+Every REQUIRES_UPDATE consumer is updated and verified or excluded with evidence. Record Door and Blast radius. A plan for an unverified consumer is remaining work, not completed migration.
 
-所有标记为 `REQUIRES_UPDATE` 的消费者都已更新，或已依据证据明确排除；报告中还必须记录变更门和影响范围。
+## Sources
 
-## 来源
-
-单向/双向变更门和影响范围字段参考了 `mattpocock/skills` 的 `pr` 技能（MIT License，Copyright (c) 2026 Matt Pocock）。未纳入其 PR 正文模板，因为每个受管仓库都由自己的模板定义正文格式。
+Door and Blast radius adapted from `mattpocock/skills` `pr` (MIT License, Copyright (c) 2026 Matt Pocock). Its PR body template is not imported; repository templates remain authoritative.

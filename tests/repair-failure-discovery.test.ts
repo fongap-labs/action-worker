@@ -178,6 +178,38 @@ test("rejects cross-owner installation, duplicate repositories and unstable inve
   );
 });
 
+test("discovers GitHub-managed Dependabot failures alongside repository workflows", async () => {
+  const candidates: FailedRunCandidate[] = [];
+  const dynamic = {
+    ...run(13, "fongap-labs/gateway"),
+    path: "dynamic/dependabot/dependabot-updates",
+    event: "dynamic",
+    actor: { login: "dependabot[bot]" },
+  };
+  const summary = await discoverFailedRuns(
+    {
+      async get(path) {
+        if (path.startsWith("installation/")) {
+          return { total_count: 1, repositories: [repo("gateway")] };
+        }
+        return path.includes("status=failure")
+          ? { total_count: 2, workflow_runs: [run(12, "fongap-labs/gateway"), dynamic] }
+          : { total_count: 0, workflow_runs: [] };
+      },
+    },
+    "fongap-labs",
+    since,
+    (candidate) => {
+      candidates.push(candidate);
+    }
+  );
+  assert.equal(summary.failures_found, 2);
+  assert.deepEqual(candidates.map((candidate) => candidate.workflow_path), [
+    ".github/workflows/test.yml",
+    dynamic.path,
+  ]);
+});
+
 test("rejects failed-run payloads with mismatched provenance or false success", async () => {
   for (const bad of [
     { conclusion: "success" },
@@ -186,6 +218,9 @@ test("rejects failed-run payloads with mismatched provenance or false success", 
     { repository: { full_name: "outside/repository" } },
     { created_at: "2025-01-01T00:00:00Z" },
     { path: "unexpected.yml" },
+    { path: "dynamic/dependabot/dependabot-updates", event: "push", actor: { login: "dependabot[bot]" } },
+    { path: "dynamic/dependabot/dependabot-updates", event: "dynamic", actor: { login: "outside" } },
+    { path: "dynamic/unknown", event: "dynamic", actor: { login: "dependabot[bot]" } },
   ]) {
     let calls = 0;
     await assert.rejects(

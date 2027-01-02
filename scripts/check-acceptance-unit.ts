@@ -149,7 +149,7 @@ function main(): void {
     for (const error of errors) console.error(error);
     process.exitCode = 1;
   } else {
-    console.log("Acceptance unit passed.");
+    console.log("Acceptance unit structure checked. Runtime results were not verified.");
   }
 }
 

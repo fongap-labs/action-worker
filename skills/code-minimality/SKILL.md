@@ -1,130 +1,56 @@
 ---
 name: code-minimality
-description: 编写或修改代码时优先复用、精简差异、删除旧实现并修复根因。
+description: Reuse existing capabilities and remove superseded code without weakening safeguards.
 domain: coding
 baseline: true
 ---
 
-# 代码精简
+# Code minimality
 
-适用于所有增加或修改代码的任务。
+Apply when adding or changing code. Minimize necessary complexity, not line counts; preserve correctness, security, maintainability, accessibility and existing contracts.
 
-目标是实现必要的最小方案，而非无条件减少代码。不得为了减少行数而牺牲正确性、安全性、可维护性、无障碍或现有约束。
+## 1. Reuse before implementation
 
-## 1. 先复用，再编写
+Choose the first sufficient option: existing code/tool, standard library, native platform capability, installed dependency, new code, new dependency. A new dependency needs a concrete benefit unavailable from earlier options.
 
-先理解问题，再按以下顺序选择第一个能满足任务的方案：
+## 2. Keep the diff focused
 
-```text
-现有代码、helper、模块或工具
-→ 标准库
-→ 平台原生能力
-→ 已安装依赖
-→ 新代码
-→ 新依赖
-```
+Prefer fewer changed files, abstractions, dependencies and affected responsibilities. Do not add wrappers, factories, registries or configuration layers for hypothetical future callers. Fix the owner of the first invalid state rather than stacking symptom guards and fallbacks.
 
-增加实现前先检查现有能力。只有现有能力无法满足要求时才编写代码。新增依赖必须带来前述方案都无法提供的明确收益。
-
-## 2. 精简修改集
-
-默认追求：
+## 3. Classify deletion
 
 ```text
-更少文件
-更少新增代码
-更少新抽象
-更少新依赖
-更小影响范围
+code-retirement: unused source, duplicate owners, retired fallbacks; verify callers, then remove
+derived-state: caches, indexes, temporary exports; prove rebuildability before removal
+persistent-state: live data, source-of-truth files, user/audit records; require explicit applicable authorization
 ```
 
-除非当前需求或既有架构明确要求，否则不要为追求“架构完整”添加包装器、适配器、工厂、注册表、管理器、服务、抽象层或配置层。
+A migration file is code, not the database itself. A generic cleanup request does not authorize persistent-state deletion. Retire obsolete tests and references with obsolete code, while preserving effective safety coverage.
 
-## 3. 优先删除
+## 4. Regenerate generated files
 
-删除未使用代码可以解决问题时，直接删除，不增加兼容层。
+Use the declared package manager/compiler to regenerate lock files; never hand-merge lock conflicts. Verify lock results against declared dependencies. Do not combine unrelated upgrades, API changes or formatting cleanup.
 
-删除前先分类：
+## 5. Comments, tests and documentation
 
-```text
-code-retirement：源码、重复责任方、过期回退路径 → 直接删除
-derived-state：缓存、生成索引、临时导出 → 先确认可重建，再删除
-persistent-state：在线数据库行、真值文件、用户记录或审计记录 → 不得自动删除；停止并要求人工明确确认
-```
+Keep comments for concrete traps or invariants that code cannot express, legal notices, machine directives and necessary external contracts. Remove optional narration, decorative separators and commented-out code.
 
-删除迁移文件不等于删除数据库。任务中的一般“清理”要求不授权删除持久状态。
+Prefer extending existing tests for observable behavior and meaningful failure modes. Avoid duplicate mocks, private implementation assertions and source-text assertions unless that text is itself a machine contract. Add regression coverage when existing tests cannot detect a reproduced defect. Before removing coverage, inspect callers, dynamic entry points, contracts and affected behavior; never remove protection to satisfy counts or ratios.
 
-## 4. 修复根因
+Maintain documentation in its existing authoritative location. Do not commit task transcripts, duplicate guides or speculative plans. Temporary compatibility needs a demonstrated consumer and a retirement condition. Review the final diff for unnecessary content without adding a second review invocation.
 
-定位首个错误点并修复根因，同时保留必要验证。不要先针对症状加临时方案，再加特例，最后再堆一个回退。
+## 6. Safety boundaries
 
-## 5. 重新生成文件，不要手工合并生成物
+Minimality never authorizes weakening security, input validation, error handling, permissions, access control, data-loss prevention, auditability, accessibility, release safety or deterministic gates. These protections remain even when an invalid case seems unlikely under the current contract.
 
-锁文件（`package-lock.json`、`pnpm-lock.yaml`、`uv.lock`、`Cargo.lock` 等）由工具生成。发生冲突或不一致时：
+## 7. Approval boundary
 
-- 重新运行包管理器命令解决，不要手工编辑文件；
-- 不得手工合并锁文件冲突标记；
-- 核验重新生成的锁文件与声明的依赖版本一致。
+This skill advises agents and AI review; it does not grant automatic approval or replace deterministic merge requirements. Use actual user authorization and the normal required checks. Do not infer authority from a favorable AI review.
 
-## 6. 不作推测性扩展
+## 8. Complexity check
 
-不要顺手：
+Ask whether an experienced engineer would consider the solution unnecessarily complex. Signals include an abstraction with one caller and no present need, unused extension points, handling cases excluded by the contract outside a safety boundary, or a diff larger than the requested behavior requires. Reduce excess while retaining the safeguards in section 6.
 
-- 重构相邻模块；
-- 增加抽象；
-- 修改无关 API；
-- 统一无关代码风格；
-- 升级依赖；
-- 改变其他业务逻辑。
+## Sources
 
-潜在的未来需求不是当前要求。只有任务无法完成时才做此类修改。
-
-### 避免注释、测试和文档无节制增长
-
-- 默认不写解释性注释。只有省略后会产生具体且可预见的错误，且代码本身无法清楚表达时才添加或保留注释。简洁指出具体陷阱或不变量；删除可选解释、显而易见的描述、装饰性分隔符、重复 API 说明和注释掉的代码。保留法律要求声明、机器指令及必要外部接口合同；这些不属于可选解释。
-- 测试可观察行为和有意义的失败模式。新增测试文件前，先复用或扩展现有测试；适当时合并等效用例。现有测试无法覆盖变更行为或已复现缺陷时增加回归覆盖。不要添加琐碎的实现细节测试、重复 mock，或源码文本断言，除非该文本本身是机器合同。
-- 将文档保留在现有权威位置。不要把任务摘要、重复指南或推测性计划保存为仓库产物。
-- 提交前检查最终差异并删除不必要内容。对新增注释，说明省略后会出现的具体错误；没有就删除。对新增测试，说明既有覆盖无法检测的行为失败；没有就复用或删除重复测试。不要增加辩解性注释、测试清单或第二次审查调用。删除代码前核验引用、动态入口、合同和受影响行为。不得为了满足数量或比例而删除必需的安全、回归或集成覆盖。
-- 临时兼容和防御逻辑必须有已证明的需要及明确的退役条件。连同过时测试和引用一起删除已退役逻辑。
-
-## 7. 安全硬边界
-
-精简原则从不授权删除或削弱以下内容：
-
-```text
-security
-input validation
-error handling
-permission checks
-access control
-data-loss prevention
-auditability
-accessibility
-release safety
-deterministic gates
-```
-
-“少几行”永远不是删除输入校验、权限检查、异常处理、安全检查或审计记录的理由。
-
-## 8. 治理定位
-
-本技能为 Agent 执行和 AI Review 提供建议。不得绕过或降低 CI、安全、发布、权限或仓库保护门禁，也不得自动批准修改。确定性门禁仍是唯一合并权威。
-
-## 9. 资深工程师检查
-
-完成代码修改前自问：
-
-> 资深工程师会认为这个方案过于复杂吗？
-
-若会，就缩小修改。出现以下任一情况时，按“是”处理：
-
-- 抽象只有一个调用点，当前需求也不需要它；
-- 配置选项或扩展点没有当前调用方；
-- 代码处理了当前合同已排除的场景，且该代码不属于第 7 节安全边界；
-- 修改规模大于所述行为的实际需求。
-
-本检查不得删除第 7 节列出的保护措施。即使当前合同认为某种情况不太可能，输入校验、错误处理、安全检查和权限检查仍须保留，因为它们保护合同未必描述的信任边界。
-
-## 来源
-
-这些原则参考上游项目 Ponytail（`DietrichGebert/ponytail`，MIT License），并改写为 Action Worker 原生规则。未包含 Ponytail 的运行时、依赖、插件、命令、状态文件或实现代码。第 3 节的删除分类参考了 `GanyuanRan/Aegis` 的 `anti-entropy-governance` 技能（MIT License）；未包含其数据销毁保护、兼容例外门禁、退役决策合同或工作区产物，只吸收删除类别和代码/数据区分规则。
+Adapted from `DietrichGebert/ponytail` (MIT License); no runtime, dependency, plugin, command or implementation code is imported. Deletion categories are adapted from `GanyuanRan/Aegis` `anti-entropy-governance` (MIT License), without its additional retirement or data-destruction framework.

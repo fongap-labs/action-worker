@@ -269,6 +269,8 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
           AW_VALIDATED_REPOSITORY: ${{ github.repository }}
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
@@ -284,7 +286,7 @@ jobs:
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-change-record "$PR_TITLE" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$policy_dir"
           body_file="$RUNNER_TEMP/action-worker-pr-body.md"
           printf '%s' "$PR_BODY" > "$body_file"
-          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-writing "$PR_TITLE" "$body_file" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$policy_dir"
+          "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" validate-pr-writing "$PR_TITLE" "$body_file" "$BASE_SHA" "$HEAD_SHA" "$GITHUB_WORKSPACE" "$policy_dir" --author "$PR_AUTHOR_LOGIN" "$PR_AUTHOR_TYPE"
 
       - name: Remove trusted CI policy checkout
         if: github.event_name == 'pull_request'
