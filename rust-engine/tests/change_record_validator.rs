@@ -1,5 +1,6 @@
 use aw_engine::change_record_validator::{
-    assert_chinese_body, assert_english_title, parse_title, validate_change_title,
+    assert_chinese_body, assert_english_title, is_github_dependabot, parse_title,
+    validate_change_title,
 };
 
 #[test]
@@ -44,4 +45,8 @@ fn change_titles_use_only_the_shared_types_and_bodies_contain_chinese() {
     assert!(assert_chinese_body("修复路径处理，并验证相关测试通过。", "PR body").is_ok());
     assert!(assert_chinese_body("Fix path handling.", "PR body").is_err());
     assert!(assert_chinese_body(" ", "Commit body").is_err());
+    assert!(is_github_dependabot("dependabot[bot]", "Bot"));
+    assert!(!is_github_dependabot("dependabot[bot]", "User"));
+    assert!(!is_github_dependabot("other[bot]", "Bot"));
+    assert!(!is_github_dependabot("dependabot", "Bot"));
 }
