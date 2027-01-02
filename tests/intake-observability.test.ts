@@ -42,6 +42,16 @@ test("a dispatch exception differs from unknown evidence and unselected work", (
   assert.equal(result.coverage, "PARTIAL");
 });
 
+test("authorization blocks remain visible without manufacturing a CI verdict", () => {
+  const result = privatePollerObservation(2, 2, { pending: 2 }, 2, 0, 1, 4);
+  assert.equal(result.execution_health, "OK");
+  assert.equal(result.source_candidates_skipped, 5);
+  assert.equal(result.authorization_blocked, 4);
+  assert.equal(result.observed_states.failed, 0);
+  assert.equal(result.observed_states.passed, 0);
+  assert.equal(result.coverage, "PARTIAL");
+});
+
 test("schedule history measures actual creation gaps, excluding unrelated workflows and non-scheduled events", () => {
   const result = observedRunHistory({ workflow_runs: [
     run(4, 0.5, false), run(3, 7),

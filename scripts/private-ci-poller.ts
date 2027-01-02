@@ -14,6 +14,7 @@ import {
 import { gateContextsForBranch, loadGateContract } from "./governance-gate-contract.ts";
 import { hasVerifiedControlStatus, trustedControlRunId } from "./ci-evidence.ts";
 import { readCurrentPrCiScope, type PrCiScope } from "./ci-scope-receipt.ts";
+import { evaluatePrTrust } from "./pr-trust.ts";
 import { postGithubCommitStatus } from "./status-write-retry.ts";
 import { hasValidStatusAttestation, signedStatusDescription } from "./status-attestation.ts";
 import { appendLines, CliError, handleError, isMain, runCommand } from "./runtime-command.ts";
@@ -393,6 +394,14 @@ function pullRequestCandidate(
   if (requested.targetBranch && requested.targetBranch !== targetBranch) {
     throw new PollerError("PR target branch changed; the requested task is stale.", 75);
   }
+  // Apply the same author trust decision before selection as central CI does
+  // before checkout. An inconsistent visibility record cannot gain public bot trust.
+  if (!isJsonRecord(pull.base.repo) || pull.base.repo.private !== true) {
+    throw new PollerError("Private PR repository visibility could not be verified.", 77);
+  }
+  if (!evaluatePrTrust(pull, [], headSha).trusted) {
+    throw new PollerError("PR author does not have central CI authorization.", 77);
+  }
   return {
     repository,
     eventType: "pull_request",
@@ -739,6 +748,7 @@ export async function readDefaultCandidates(
   targetReader: { get(path: string): Promise<unknown> },
   repositories: readonly string[],
   onSkippedBranch?: () => void,
+  onBlockedPr?: () => void,
 ): Promise<PollerCandidate[]> {
   const candidates: PollerCandidate[] = [];
   for (const repository of repositories) {
@@ -761,8 +771,13 @@ export async function readDefaultCandidates(
       console.log("Private branch CI candidate was skipped after validation failed.");
     }
     for (const pull of await readOpenPullRequests(targetReader, repository)) {
-      const candidate = pullRequestCandidate(repository, pull, { repository, force: false });
-      candidates.push(candidate);
+      try {
+        candidates.push(pullRequestCandidate(repository, pull, { repository, force: false }));
+      } catch (error) {
+        if (!(error instanceof PollerError) || error.exitCode !== 77) throw error;
+        // Keep authorization refusals out of the dispatch budget, not out of the audit.
+        onBlockedPr?.();
+      }
     }
   }
   return deduplicateCandidates(candidates);
@@ -864,9 +879,10 @@ async function main(): Promise<void> {
   );
   const manual = Boolean(input.repository);
   let skipped = 0;
+  let blocked = 0;
   const candidates = manual
     ? await candidateForInput(targetReader, input)
-    : await readDefaultCandidates(targetReader, repositories, () => { skipped += 1; });
+    : await readDefaultCandidates(targetReader, repositories, () => { skipped += 1; }, () => { blocked += 1; });
   const rotation = Number(process.env.GITHUB_RUN_NUMBER ?? "0");
   const selected = selectCandidates(candidates, maxTasks, Number.isSafeInteger(rotation) ? rotation : 0);
   const source: PollerSource = manual ? "manual" : "poller";
@@ -909,13 +925,13 @@ async function main(): Promise<void> {
       }
     }
   }
-  const observation = privatePollerObservation(candidates.length, selected.length, states, dispatched, failed, skipped);
+  const observation = privatePollerObservation(candidates.length, selected.length, states, dispatched, failed, skipped, blocked);
   console.log(JSON.stringify({ private_ci_poller: observation }));
   try {
     await appendLines(process.env.GITHUB_STEP_SUMMARY, [
     "### Private CI polling (read-back observations, not new acceptance)",
     `Poll execution health: ${observation.execution_health}; operation errors: ${observation.operation_errors}; coverage: ${observation.coverage}.`,
-    `Selected: ${observation.selected}; unselected: ${observation.unselected}; unknown selected: ${observation.unobserved_selected}; source candidates skipped: ${observation.source_candidates_skipped}.`,
+    `Selected: ${observation.selected}; unselected: ${observation.unselected}; unknown selected: ${observation.unobserved_selected}; source candidates skipped: ${observation.source_candidates_skipped}; authorization blocked: ${observation.authorization_blocked}.`,
     `Observed CI states: passed ${states.passed}; failed ${states.failed}; running ${states.running}; pending ${states.pending}; stale ${states.stale}. Requests dispatched: ${dispatched}.`,
     "A successful poll or delivered request does not establish product CI success.",
     ]);

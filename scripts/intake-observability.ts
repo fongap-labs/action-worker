@@ -101,13 +101,14 @@ export function oldestObservedAge(timestamps: readonly (string | null | undefine
 }
 
 export function privatePollerObservation(total: number, selected: number, states: Record<string, number>,
-  dispatched: number, operationErrors: number, skipped: number) {
+  dispatched: number, operationErrors: number, skipped: number, authorizationBlocked = 0) {
   const observed = (states.pending ?? 0) + (states.running ?? 0) + (states.passed ?? 0) +
     (states.failed ?? 0) + (states.stale ?? 0);
   return {
     execution_health: operationErrors ? "ERROR" : "OK",
     candidates: total, selected, unselected: total - selected,
-    source_candidates_skipped: skipped,
+    source_candidates_skipped: skipped + authorizationBlocked,
+    authorization_blocked: authorizationBlocked,
     unobserved_selected: selected - observed,
     observed_states: {
       pending: states.pending ?? 0, running: states.running ?? 0,
@@ -115,6 +116,6 @@ export function privatePollerObservation(total: number, selected: number, states
     },
     dispatched, operation_errors: operationErrors,
     // Bounded polling offers no guarantee about unselected/missing candidates.
-    coverage: selected === observed && selected === total && skipped === 0 ? "COMPLETE" : "PARTIAL",
+    coverage: selected === observed && selected === total && skipped === 0 && authorizationBlocked === 0 ? "COMPLETE" : "PARTIAL",
   };
 }
