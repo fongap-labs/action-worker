@@ -271,39 +271,94 @@ async function deleteTag(namespace: string, token: string, tag: string): Promise
   );
 }
 
+type WriterInventoryIssue = {
+  reason: "INVALID_MAINTENANCE_RUN" | "MISSING_ACTIONS_TOKEN" | "API_TRANSIENT" |
+    "API_READ_FAILED" | "INVALID_RESPONSE" | "PAGE_LIMIT" | "COUNT_MISMATCH" | "INVALID_RUN_ID";
+  attempt: number;
+  status?: string;
+  total_count?: number;
+  returned_count?: number;
+};
+
+type WriterInventoryOptions = {
+  onIssue?: (issue: WriterInventoryIssue) => void;
+  wait?: (milliseconds: number) => Promise<void>;
+};
+
 /** Count every nonterminal central workflow, not a hand-maintained writer list.
- * The current maintenance run is the only exclusion; malformed or truncated
- * inventories fail closed. This also covers older in-flight writer code.
+ * Every attempted snapshot must be complete; retry a transient API fault or
+ * count race as a whole, never merge incomplete snapshots or infer zero.
+ * The current maintenance run is still the only exclusion.
  */
 export async function countActiveStateWriters(
   read: (status: string) => Promise<unknown>,
-  maintenanceRunId: number
+  maintenanceRunId: number,
+  options: WriterInventoryOptions = {}
 ): Promise<number | null> {
-  if (!Number.isSafeInteger(maintenanceRunId) || maintenanceRunId <= 0) return null;
-  const active = new Set<number>();
-  for (const status of ["queued", "in_progress", "waiting", "requested", "pending"]) {
-    const response = await read(status);
-    if (!isJsonRecord(response) || !Number.isSafeInteger(response.total_count) ||
-        !Array.isArray(response.workflow_runs) || response.total_count !== response.workflow_runs.length) return null;
-    for (const entry of response.workflow_runs) {
-      if (!isJsonRecord(entry) || typeof entry.id !== "number" ||
-          !Number.isSafeInteger(entry.id) || entry.id <= 0) return null;
-      if (entry.id !== maintenanceRunId) active.add(entry.id);
-    }
-  }
-  return active.size;
-}
-
-async function activeStateWriters(namespace: string, token: string | null): Promise<number | null> {
-  if (!token) return null;
-  try {
-    return await countActiveStateWriters(
-      (status) => githubApi("GET", `repos/${namespace}/actions/runs?status=${status}&per_page=100`, token),
-      Number(process.env.GITHUB_RUN_ID)
-    );
-  } catch {
+  if (!Number.isSafeInteger(maintenanceRunId) || maintenanceRunId <= 0) {
+    options.onIssue?.({ reason: "INVALID_MAINTENANCE_RUN", attempt: 0 });
     return null;
   }
+  const wait = options.wait ?? ((milliseconds) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const active = new Set<number>();
+    let issue: WriterInventoryIssue | undefined;
+    for (const status of ["queued", "in_progress", "waiting", "requested", "pending"]) {
+      let response: unknown;
+      try {
+        response = await read(status);
+      } catch (error) {
+        const transient = error instanceof CliError && [75, 124].includes(error.exitCode);
+        issue = { reason: transient ? "API_TRANSIENT" : "API_READ_FAILED", attempt, status };
+        break;
+      }
+      if (!isJsonRecord(response) || !Number.isSafeInteger(response.total_count) ||
+          (response.total_count as number) < 0 || !Array.isArray(response.workflow_runs)) {
+        issue = { reason: "INVALID_RESPONSE", attempt, status };
+        break;
+      }
+      const total = response.total_count as number;
+      const returned = response.workflow_runs.length;
+      if (total > 100 || returned > 100) {
+        issue = { reason: "PAGE_LIMIT", attempt, status, total_count: total, returned_count: returned };
+        break;
+      }
+      if (total !== returned) {
+        issue = { reason: "COUNT_MISMATCH", attempt, status, total_count: total, returned_count: returned };
+        break;
+      }
+      for (const entry of response.workflow_runs) {
+        if (!isJsonRecord(entry) || typeof entry.id !== "number" ||
+            !Number.isSafeInteger(entry.id) || entry.id <= 0) {
+          issue = { reason: "INVALID_RUN_ID", attempt, status };
+          break;
+        }
+        if (entry.id !== maintenanceRunId) active.add(entry.id);
+      }
+      if (issue) break;
+    }
+    if (!issue) return active.size;
+    options.onIssue?.(issue);
+    if (attempt === 3 || !["API_TRANSIENT", "COUNT_MISMATCH"].includes(issue.reason)) return null;
+    await wait(attempt * 1_000);
+  }
+  return null;
+}
+
+async function activeStateWriters(
+  namespace: string,
+  token: string | null,
+  issues: WriterInventoryIssue[]
+): Promise<number | null> {
+  if (!token) {
+    issues.push({ reason: "MISSING_ACTIONS_TOKEN", attempt: 0 });
+    return null;
+  }
+  return await countActiveStateWriters(
+    (status) => githubApi("GET", `repos/${namespace}/actions/runs?status=${status}&per_page=100`, token),
+    Number(process.env.GITHUB_RUN_ID),
+    { onIssue: (issue) => issues.push(issue) }
+  );
 }
 
 function stateKey(): Buffer {
@@ -372,7 +427,8 @@ async function main(): Promise<void> {
     throw new CliError("Repository size is unavailable for history compaction.", 65);
   }
   const lastCompaction = lastCompactionFromRoot(run, auditRef);
-  const activeWriters = await activeStateWriters(namespace, actionsToken);
+  const writerInventoryIssues: WriterInventoryIssue[] = [];
+  const activeWriters = await activeStateWriters(namespace, actionsToken, writerInventoryIssues);
   const decision = evaluateHistoryCompaction({
     mode,
     now_ms: now.getTime(),
@@ -399,6 +455,7 @@ async function main(): Promise<void> {
     last_compaction_at:
       lastCompaction === null ? null : new Date(lastCompaction).toISOString(),
     active_writers: activeWriters,
+    writer_inventory_issues: writerInventoryIssues,
   };
   // Never mutate any refs in rehearsal/off mode. Cleanup is independent of
   // compaction eligibility but still needs an explicit apply and a quiet window.
@@ -441,7 +498,9 @@ async function main(): Promise<void> {
     // Writers check the shared fixed lock just before publication. Inventory
     // after acquisition drains earlier/old-code writers; the final lease
     // remains the independent protection against an unexpected ref change.
-    const remaining = await activeStateWriters(namespace, actionsToken);
+    const lockedInventoryIssues: WriterInventoryIssue[] = [];
+    const remaining = await activeStateWriters(namespace, actionsToken, lockedInventoryIssues);
+    report.locked_writer_inventory_issues = lockedInventoryIssues;
     if (remaining !== 0) {
       report.deferred = "State writers are active or could not be verified after acquiring the lock.";
       return;
