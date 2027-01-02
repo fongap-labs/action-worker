@@ -10,7 +10,7 @@ permissions:
 # Serialize all release requests for the same product, even across different build runs.
 # A DSH npm package must be published and registry-verified before the formal tag.
 concurrency:
-  group: release-${{ github.event.client_payload.source_repository }}-${{ github.event.client_payload.artifact_name }}
+  group: release-${{ github.event.client_payload.source_repository }}-${{ github.event.client_payload.source_repository == 'fongap-labs/external-vault' && startsWith(github.event.client_payload.request_id, 'adfilter-task-') && 'adfilter-release' || github.event.client_payload.artifact_name }}
   cancel-in-progress: false
 
 jobs:
