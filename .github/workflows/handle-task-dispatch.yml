@@ -68,7 +68,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
@@ -235,7 +235,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
       - name: Validate and export one approved non-sensitive Account ID
@@ -306,7 +306,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
@@ -740,7 +740,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
       - name: Validate trusted inbound key against approved fingerprints
@@ -820,7 +820,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
       - name: Verify approved private pilot image before downloading
@@ -1008,7 +1008,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
       - name: Download encrypted run-bound private results
@@ -1111,7 +1111,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
@@ -1161,7 +1161,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
@@ -1274,7 +1274,7 @@ jobs:
         run: node scripts/resolve-runtime-versions.mjs --github-output .
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.runtime.outputs.node }}
 
