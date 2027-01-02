@@ -136,7 +136,7 @@ test("official release discovery is deterministic and does not auto-upgrade non-
   assert.equal(byTool.get("tool:node")?.latest_release_version, "24.24.0");
   assert.equal(byTool.get("tool:python")?.decision, "candidate");
   assert.equal(byTool.get("tool:pnpm")?.decision, "observe");
-  assert.equal(byTool.get("tool:wrangler")?.decision, "observe");
+  assert.equal(byTool.get("tool:wrangler")?.decision, "current");
   assert.equal(byTool.get("tool:rust")?.decision, "current");
   assert.equal(byTool.get("tool:actionlint")?.authority, "central_fork");
   assert.equal(byTool.get("npm:typescript")?.latest_release_version, "7.1.0");

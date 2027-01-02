@@ -18,7 +18,7 @@ fn central_catalog_determines_the_runtime_plan() {
     assert_eq!(plan["pnpm"], "11.29.1");
     assert_eq!(plan["rust"], "1.100.1");
     assert_eq!(plan["actionlint"], "1.17.1");
-    assert_eq!(plan["wrangler"], "4.158.0");
+    assert_eq!(plan["wrangler"], "4.177.0");
     assert_eq!(plan["requires_pnpm"], false);
     let windows_plan = resolve_runtime_versions(&policy(), None, "windows").expect("plan");
     assert_eq!(windows_plan["python"], "3.14.11");
@@ -78,7 +78,7 @@ fn cli_exports_every_exact_runtime_version() {
         "pnpm=11.29.1".to_string(),
         "rust=1.100.1".to_string(),
         "actionlint=1.17.1".to_string(),
-        "wrangler=4.158.0".to_string(),
+        "wrangler=4.177.0".to_string(),
         "requires_pnpm=false".to_string(),
         format!("central_sha={}", "a".repeat(40)),
         format!("policy_sha256={policy_hash}"),
