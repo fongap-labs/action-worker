@@ -90,7 +90,8 @@ test("a missing source branch workflow does not block central PR polling", async
           {
             number: 7,
             state: "open",
-            base: { repo: { full_name: repository }, ref: "main", sha: baseSha },
+            author_association: "MEMBER",
+            base: { repo: { full_name: repository, private: true }, ref: "main", sha: baseSha },
             head: { repo: { full_name: repository }, sha: headSha },
           },
         ];
@@ -102,6 +103,55 @@ test("a missing source branch workflow does not block central PR polling", async
   const candidates = await readDefaultCandidates(targetReader, [repository]);
 
   assert.deepEqual(candidates, [candidate({ repository, prNumber: 7 })]);
+});
+
+function privatePull(repository: string, number: number, association: string, login: string, type: string) {
+  return {
+    number,
+    state: "open",
+    author_association: association,
+    user: { login, type },
+    base: { repo: { full_name: repository, private: true }, ref: "main", sha: baseSha },
+    head: { repo: { full_name: repository, private: true }, sha: headSha },
+  };
+}
+
+test("private polling excludes unauthorized PRs before selecting the bounded dispatch window", async () => {
+  const repository = "fongap-labs/delta-suite";
+  const targetReader = {
+    async get(path: string): Promise<unknown> {
+      if (path === `repos/${repository}`) return { full_name: repository, default_branch: "main", private: true };
+      if (path === `repos/${repository}/branches/main`) throw new GithubHttpError(404);
+      if (path === `repos/${repository}/pulls?state=open&per_page=100&page=1`) return [
+        privatePull(repository, 1, "NONE", "dependabot[bot]", "Bot"),
+        privatePull(repository, 2, "NONE", "external-user", "User"),
+        privatePull(repository, 3, "NONE", "other-bot[bot]", "Bot"),
+        privatePull(repository, 4, "NONE", "fongap-ops[bot]", "User"),
+        privatePull(repository, 5, "MEMBER", "maintainer", "User"),
+        privatePull(repository, 6, "NONE", "fongap-ops[bot]", "Bot"),
+      ];
+      throw new Error(`Unexpected target API request: ${path}`);
+    },
+  };
+  let blocked = 0;
+  let skipped = 0;
+  const candidates = await readDefaultCandidates(targetReader, [repository], () => { skipped += 1; }, () => { blocked += 1; });
+  assert.equal(skipped, 1);
+  assert.equal(blocked, 4);
+  assert.deepEqual(selectCandidates(candidates, 4, 0).map((item) => item.prNumber), [5, 6]);
+});
+
+test("manual force cannot bypass private PR trust or uncertain repository visibility", () => {
+  const repository = "fongap-labs/delta-suite";
+  const input = { repository, prNumber: 7, force: true };
+  const unauthorized = privatePull(repository, 7, "NONE", "dependabot[bot]", "Bot");
+  assert.throws(() => candidateFromPullRequest(repository, unauthorized, input), /authorization/);
+  const falseVisibility = { ...unauthorized, base: { ...unauthorized.base, repo: { full_name: repository, private: false } } };
+  assert.throws(() => candidateFromPullRequest(repository, falseVisibility, input), /Private PR repository visibility/);
+  const unknown = { ...unauthorized, author_association: undefined, user: undefined };
+  assert.throws(() => candidateFromPullRequest(repository, unknown, input), /authorization/);
+  const allowed = privatePull(repository, 7, "COLLABORATOR", "maintainer", "User");
+  assert.equal(candidateFromPullRequest(repository, allowed, input).headSha, headSha);
 });
 
 test("a signed failure for an older base does not suppress the current PR dispatch", async () => {
