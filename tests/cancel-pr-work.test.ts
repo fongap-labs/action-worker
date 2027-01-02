@@ -35,3 +35,18 @@ test("central CI cleanup uses the pinned head and preserves merged revisions", (
   assert.match(cleanup, /target_branch="\$\(jq -r '\.base\.ref'/);
   assert.equal(cleanup.match(/gh api "repos\/\$REPOSITORY\/pulls\/\$PR_NUMBER"/g)?.length, 1);
 });
+
+test("superseded PR CI cancellation matches the central base/head concurrency identity", () => {
+  assert.match(
+    governance,
+    /base_sha: \$\{\{ steps\.facts\.outputs\.base_sha \}\}/
+  );
+  assert.match(
+    governance,
+    /group: central-ci-\$\{\{ github\.event\.client_payload\.repository \}\}-\$\{\{ needs\.govern\.outputs\.base_sha \|\| matrix\.head \}\}-\$\{\{ matrix\.head \}\}/
+  );
+  assert.match(
+    ci,
+    /group: central-ci-\$\{\{ github\.event\.client_payload\.repository \}\}-\$\{\{ github\.event\.client_payload\.base_sha \|\| github\.event\.client_payload\.merge_group_base_sha \|\| github\.event\.client_payload\.head_sha \}\}-\$\{\{ github\.event\.client_payload\.head_sha \}\}/
+  );
+});

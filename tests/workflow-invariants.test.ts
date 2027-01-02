@@ -816,7 +816,7 @@ test("superseded PR heads are cancelled through their own Central CI group", asy
   assert.ok(cancel, "the superseded cancellation job must exist");
   assert.equal(
     cancel.concurrency?.group,
-    "central-ci-${{ github.event.client_payload.repository }}-${{ matrix.head }}-${{ needs.govern.outputs.target_branch }}"
+    "central-ci-${{ github.event.client_payload.repository }}-${{ needs.govern.outputs.base_sha || matrix.head }}-${{ matrix.head }}"
   );
   assert.equal(cancel.concurrency?.["cancel-in-progress"], true);
   assert.deepEqual(cancel.permissions, {});

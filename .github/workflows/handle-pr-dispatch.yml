@@ -141,6 +141,7 @@ jobs:
       target_branch: ${{ steps.payload.outputs.target_branch }}
       target_channels: ${{ steps.payload.outputs.target_channels }}
       target_is_default: ${{ steps.payload.outputs.target_is_default }}
+      base_sha: ${{ steps.facts.outputs.base_sha }}
       superseded_heads: ${{ steps.superseded.outputs.heads || '[]' }}
       approved: ${{ steps.facts.outputs.waiting_dsh_native_validation != 'true' && steps.gate.outputs.passed == 'true' && steps.ownership.outputs.current == 'true' && steps.cancellation.outputs.cancelled != 'true' }}
     env:
@@ -845,9 +846,9 @@ jobs:
         run: |
           "$GITHUB_WORKSPACE/rust-engine/target/debug/aw-engine" publish-pr-review "$REPOSITORY" "$PR_NUMBER" "$GOVERNANCE_STATUS" "$RUN_URL" /tmp/pr-plan.json /tmp/ocr-result.json "$AI_REVIEW_STATE" "$DEPLOY_GAP_HINT"
 
-  # A new revision supersedes the verdict of an older head. Starting a no-op job in
-  # the exact Central CI concurrency group cancels the older run natively, without
-  # any actions:write permission.
+  # A new revision supersedes the verdict of an older head. The group must use the
+  # same base-SHA/head-SHA identity as central-ci-dispatch so GitHub cancels that
+  # exact older run natively, without any actions:write permission.
   cancel-superseded:
     name: Cancel superseded Central CI
     needs: govern
@@ -856,7 +857,7 @@ jobs:
       matrix:
         head: ${{ fromJSON(needs.govern.outputs.superseded_heads) }}
     concurrency:
-      group: central-ci-${{ github.event.client_payload.repository }}-${{ matrix.head }}-${{ needs.govern.outputs.target_branch }}
+      group: central-ci-${{ github.event.client_payload.repository }}-${{ needs.govern.outputs.base_sha || matrix.head }}-${{ matrix.head }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 1
