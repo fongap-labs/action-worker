@@ -866,7 +866,7 @@ fn diagnose_ci_failure_command() -> Result<(), String> {
                 .map(|finding| CiFailureFinding {
                     job: finding.job.clone(),
                     step: finding.step.clone(),
-                    kind: finding.kind.clone(),
+                    kind: finding.retry_identity_kind.clone(),
                     recoverability: finding.recoverability.as_str().to_string(),
                     evidence: finding.evidence.as_str().to_string(),
                 })
