@@ -280,15 +280,43 @@ type WriterInventoryIssue = {
   returned_count?: number;
 };
 
+// Owner-approved exception for one GitHub queue record that exceeds GitHub's
+// 35-day workflow lifetime, has never created a job, and predates aw-state.
+// Audited immutable release-app source only dispatches current workflows; it
+// does not write state. Never exempt any other run, attempt, or active job.
+const EXPIRED_RELEASE_RUN_ID = 42061176383;
+const EXPIRED_RELEASE_RUN_TIME = "2026-11-05T16:05:05Z";
+const EXPIRED_RELEASE_RUN_SHA = "b37243819b1e4be04f991f21bc0e97ea40799456";
+
+export function isApprovedExpiredReleaseRun(entry: unknown, nowMs: number): boolean {
+  return isJsonRecord(entry) && Number.isFinite(nowMs) &&
+    entry.id === EXPIRED_RELEASE_RUN_ID && entry.workflow_id === 382635222 &&
+    entry.head_sha === EXPIRED_RELEASE_RUN_SHA && entry.head_branch === "main" &&
+    entry.path === ".github/workflows/release-app.yml" && entry.event === "workflow_dispatch" &&
+    entry.status === "queued" && entry.conclusion === null && entry.run_attempt === 1 &&
+    entry.created_at === EXPIRED_RELEASE_RUN_TIME && entry.updated_at === EXPIRED_RELEASE_RUN_TIME &&
+    entry.run_started_at === EXPIRED_RELEASE_RUN_TIME &&
+    nowMs - Date.parse(EXPIRED_RELEASE_RUN_TIME) > 35 * 24 * 60 * 60 * 1_000;
+}
+
+export function verifyApprovedExpiredReleaseRun(entry: unknown, jobs: unknown, nowMs: number): boolean {
+  return isApprovedExpiredReleaseRun(entry, nowMs) && isJsonRecord(jobs) &&
+    jobs.total_count === 0 && Array.isArray(jobs.jobs) && jobs.jobs.length === 0;
+}
+
 type WriterInventoryOptions = {
   onIssue?: (issue: WriterInventoryIssue) => void;
   wait?: (milliseconds: number) => Promise<void>;
+  verifyExpiredReleaseRun?: () => Promise<boolean>;
+  nowMs?: number;
+  onExpiredRunExcluded?: (id: number) => void;
 };
 
 /** Count every nonterminal central workflow, not a hand-maintained writer list.
  * Every attempted snapshot must be complete; retry a transient API fault or
  * count race as a whole, never merge incomplete snapshots or infer zero.
- * The current maintenance run is still the only exclusion.
+ * Only the current maintenance run and the explicitly approved expired record
+ * (with fresh zero-job evidence) can be excluded.
  */
 export async function countActiveStateWriters(
   read: (status: string) => Promise<unknown>,
@@ -302,6 +330,8 @@ export async function countActiveStateWriters(
   const wait = options.wait ?? ((milliseconds) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const active = new Set<number>();
+    let expiredRunMatches = false;
+    let expiredRunConflicts = false;
     let issue: WriterInventoryIssue | undefined;
     for (const status of ["queued", "in_progress", "waiting", "requested", "pending"]) {
       let response: unknown;
@@ -334,10 +364,30 @@ export async function countActiveStateWriters(
           break;
         }
         if (entry.id !== maintenanceRunId) active.add(entry.id);
+        if (entry.id === EXPIRED_RELEASE_RUN_ID) {
+          if (status === "queued" && isApprovedExpiredReleaseRun(entry, options.nowMs ?? Date.now())) {
+            expiredRunMatches = true;
+          } else {
+            expiredRunConflicts = true;
+          }
+        }
       }
       if (issue) break;
     }
-    if (!issue) return active.size;
+    if (!issue) {
+      if (expiredRunMatches && !expiredRunConflicts && options.verifyExpiredReleaseRun) {
+        // If either API read is unavailable or the record changed, count it.
+        try {
+          if (await options.verifyExpiredReleaseRun()) {
+            active.delete(EXPIRED_RELEASE_RUN_ID);
+            options.onExpiredRunExcluded?.(EXPIRED_RELEASE_RUN_ID);
+          }
+        } catch {
+          // Keep the run in the inventory.
+        }
+      }
+      return active.size;
+    }
     options.onIssue?.(issue);
     if (attempt === 3 || !["API_TRANSIENT", "COUNT_MISMATCH"].includes(issue.reason)) return null;
     await wait(attempt * 1_000);
@@ -348,7 +398,8 @@ export async function countActiveStateWriters(
 async function activeStateWriters(
   namespace: string,
   token: string | null,
-  issues: WriterInventoryIssue[]
+  issues: WriterInventoryIssue[],
+  excluded: number[]
 ): Promise<number | null> {
   if (!token) {
     issues.push({ reason: "MISSING_ACTIONS_TOKEN", attempt: 0 });
@@ -357,7 +408,18 @@ async function activeStateWriters(
   return await countActiveStateWriters(
     (status) => githubApi("GET", `repos/${namespace}/actions/runs?status=${status}&per_page=100`, token),
     Number(process.env.GITHUB_RUN_ID),
-    { onIssue: (issue) => issues.push(issue) }
+    {
+      onIssue: (issue) => issues.push(issue),
+      onExpiredRunExcluded: (id) => excluded.push(id),
+      ...(namespace === "fongap-labs/action-worker" ? {
+        verifyExpiredReleaseRun: async () => {
+          const endpoint = `repos/${namespace}/actions/runs/${EXPIRED_RELEASE_RUN_ID}`;
+          const jobs = await githubApi("GET", `${endpoint}/jobs?filter=all&per_page=100`, token);
+          const record = await githubApi("GET", endpoint, token);
+          return verifyApprovedExpiredReleaseRun(record, jobs, Date.now());
+        },
+      } : {}),
+    }
   );
 }
 
@@ -428,7 +490,8 @@ async function main(): Promise<void> {
   }
   const lastCompaction = lastCompactionFromRoot(run, auditRef);
   const writerInventoryIssues: WriterInventoryIssue[] = [];
-  const activeWriters = await activeStateWriters(namespace, actionsToken, writerInventoryIssues);
+  const excludedExpiredRuns: number[] = [];
+  const activeWriters = await activeStateWriters(namespace, actionsToken, writerInventoryIssues, excludedExpiredRuns);
   const decision = evaluateHistoryCompaction({
     mode,
     now_ms: now.getTime(),
@@ -456,6 +519,7 @@ async function main(): Promise<void> {
       lastCompaction === null ? null : new Date(lastCompaction).toISOString(),
     active_writers: activeWriters,
     writer_inventory_issues: writerInventoryIssues,
+    excluded_expired_runs: excludedExpiredRuns,
   };
   // Never mutate any refs in rehearsal/off mode. Cleanup is independent of
   // compaction eligibility but still needs an explicit apply and a quiet window.
@@ -499,8 +563,10 @@ async function main(): Promise<void> {
     // after acquisition drains earlier/old-code writers; the final lease
     // remains the independent protection against an unexpected ref change.
     const lockedInventoryIssues: WriterInventoryIssue[] = [];
-    const remaining = await activeStateWriters(namespace, actionsToken, lockedInventoryIssues);
+    const lockedExcludedExpiredRuns: number[] = [];
+    const remaining = await activeStateWriters(namespace, actionsToken, lockedInventoryIssues, lockedExcludedExpiredRuns);
     report.locked_writer_inventory_issues = lockedInventoryIssues;
+    report.locked_excluded_expired_runs = lockedExcludedExpiredRuns;
     if (remaining !== 0) {
       report.deferred = "State writers are active or could not be verified after acquiring the lock.";
       return;
