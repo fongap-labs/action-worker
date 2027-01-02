@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::policy::{
-    assert_default_publication_branch, assert_release_tag, parse_branch_policy, release_tag,
+    assert_default_publication_branch, assert_release_tag, assert_release_version, parse_branch_policy, release_tag,
     resolve_github_api_scope, validate_repository_capability, PolicyError, PolicyResult,
 };
 use crate::release::{validate_release, validate_release_provenance};
@@ -13,6 +13,7 @@ pub struct ReleaseTarget {
     pub owner: String,
     pub repository_name: String,
     pub target_repository: String,
+    pub release_tag: String,
 }
 
 pub fn release_target_from_artifact(
@@ -44,22 +45,31 @@ pub fn release_target_from_artifact(
         .filter(|value| !value.is_empty() && parsed.is_governed(source_repository, value))
         .map(str::to_string)
         .ok_or_else(|| PolicyError::new("Release source branch is not governed.", 65))?;
-    // Resolve the same authoritative namespace as the actual publisher.
-    let tag = release_tag(branch_policy, source_repository, &branch, version)?;
-    assert_release_tag(
-        branch_policy,
-        source_repository,
-        &branch,
-        release_key,
-        version,
-        manifest.get("prerelease").and_then(Value::as_bool) == Some(true),
-        &tag,
-    )?;
+    // Ordinary releases retain the frozen branch namespace. The sole scheduled
+    // data-release route has its own verified product identity.
+    let tag = if is_adfilter_release_request(request) {
+        assert_adfilter_manifest(request, manifest)?;
+        assert_release_version(branch_policy, source_repository, &branch, version, false)?;
+        format!("adfilter-v{version}")
+    } else {
+        let tag = release_tag(branch_policy, source_repository, &branch, version)?;
+        assert_release_tag(
+            branch_policy,
+            source_repository,
+            &branch,
+            release_key,
+            version,
+            manifest.get("prerelease").and_then(Value::as_bool) == Some(true),
+            &tag,
+        )?;
+        tag
+    };
     let scope = resolve_github_api_scope(target, control_repository, policy, "release-target")?;
     Ok(ReleaseTarget {
         owner: scope.owner,
         repository_name: scope.repository_name,
         target_repository: target.to_string(),
+        release_tag: tag,
     })
 }
 
@@ -164,6 +174,134 @@ pub fn assert_manual_artifact_producer(
     ))
 }
 
+const ADFILTER_DISTRIBUTION: &str = "fongap-labs/external-vault";
+
+pub fn is_adfilter_release_request(request: &Value) -> bool {
+    request.get("request_id").and_then(Value::as_str)
+        .is_some_and(|value| value.starts_with("adfilter-task-"))
+}
+
+fn adfilter_release_error() -> PolicyError {
+    PolicyError::new("AdFilter release source, date, artifact or protected producer is invalid.", 77)
+}
+
+fn adfilter_date(version: &str) -> Option<String> {
+    let parts = version.split('.').collect::<Vec<_>>();
+    if parts.len() != 3 { return None; }
+    let year = parts[0].parse::<u32>().ok()?;
+    let month = parts[1].parse::<u32>().ok()?;
+    let day = parts[2].parse::<u32>().ok()?;
+    if !(2000..=9999).contains(&year) || !(1..=12).contains(&month)
+        || format!("{year}.{month}.{day}") != version { return None; }
+    let max_day = match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=max_day).contains(&day) { return None; }
+    Some(format!("{year:04}{month:02}{day:02}"))
+}
+
+/// The public, immutable distribution commit must contain the exact manifest.
+/// The protected task workflow is separately verified before a write token is minted.
+pub fn assert_adfilter_manifest(request: &Value, manifest: &Value) -> PolicyResult<()> {
+    let version = request.get("requested_version").and_then(Value::as_str).unwrap_or("");
+    let date = adfilter_date(version).ok_or_else(adfilter_release_error)?;
+    let assets = manifest.get("assets").and_then(Value::as_array)
+        .ok_or_else(adfilter_release_error)?;
+    let mut names: Vec<&str> = assets.iter()
+        .filter_map(|asset| asset.get("name").and_then(Value::as_str)).collect();
+    names.sort_unstable();
+    if !is_adfilter_release_request(request)
+        || request.get("source_repository").and_then(Value::as_str) != Some(ADFILTER_DISTRIBUTION)
+        || request.get("source_branch").and_then(Value::as_str) != Some("main")
+        || manifest.get("target_repository").and_then(Value::as_str) != Some(ADFILTER_DISTRIBUTION)
+        || manifest.get("release_key").and_then(Value::as_str) != Some("adfilter")
+        || manifest.get("version").and_then(Value::as_str) != Some(version)
+        || manifest.get("prerelease").and_then(Value::as_bool) != Some(false)
+        || manifest.get("release_name").and_then(Value::as_str) != Some(format!("AdFilter {date}").as_str())
+        || manifest.pointer("/license/expression").and_then(Value::as_str) != Some("GPL-3.0-only")
+        || manifest.pointer("/license/file").and_then(Value::as_str) != Some("LICENSE")
+        || names.as_slice() != &["LICENSE", "THIRD_PARTY_NOTICES.md", "adfilter.txt", "adfilter.txt.license"]
+        || assets.len() != names.len()
+        || manifest.get("changelog_entries").is_some()
+        || manifest.get("release_notes").and_then(Value::as_str).is_none_or(str::is_empty)
+    {
+        return Err(adfilter_release_error());
+    }
+    Ok(())
+}
+
+pub fn assert_adfilter_manifest_binding(
+    request: &Value, manifest: &Value, expected: &Value,
+) -> PolicyResult<()> {
+    assert_adfilter_manifest(request, manifest)?;
+    if manifest != expected {
+        return Err(PolicyError::new("AdFilter artifact differs from the immutable public release manifest.", 65));
+    }
+    Ok(())
+}
+
+pub fn assert_adfilter_artifact_producer(
+    request: &Value,
+    run: &Value,
+    jobs: &Value,
+    control_default_branch: &str,
+) -> PolicyResult<()> {
+    let id = run.get("id").and_then(Value::as_u64).filter(|id| *id > 0)
+        .ok_or_else(adfilter_release_error)?;
+    let attempt = run.get("run_attempt").and_then(Value::as_u64).filter(|attempt| *attempt > 0)
+        .ok_or_else(adfilter_release_error)?;
+    let head_sha = run.get("head_sha").and_then(Value::as_str).unwrap_or("");
+    if !is_adfilter_release_request(request)
+        || !crate::is_full_sha(head_sha)
+        || control_default_branch.is_empty()
+        || run.get("head_branch").and_then(Value::as_str) != Some(control_default_branch)
+        || run.get("path").and_then(Value::as_str) != Some(".github/workflows/handle-task-dispatch.yml")
+        || run.get("event").and_then(Value::as_str) != Some("repository_dispatch")
+        || run.pointer("/actor/type").and_then(Value::as_str) != Some("Bot")
+        || run.get("status").and_then(Value::as_str) != Some("completed")
+        || run.get("conclusion").and_then(Value::as_str) != Some("success")
+        || request.get("artifact_run_id").and_then(Value::as_u64) != Some(id)
+        || request.get("request_id").and_then(Value::as_str) != Some(format!("adfilter-task-{id}-{attempt}").as_str())
+        || request.get("artifact_name").and_then(Value::as_str) != Some(format!("adfilter-release-{id}-{attempt}").as_str())
+        || request.get("source_repository").and_then(Value::as_str) != Some(ADFILTER_DISTRIBUTION)
+        || request.get("source_branch").and_then(Value::as_str) != Some("main")
+    {
+        return Err(adfilter_release_error());
+    }
+    let rows = jobs.get("jobs").and_then(Value::as_array).ok_or_else(adfilter_release_error)?;
+    if jobs.get("total_count").and_then(Value::as_u64) != Some(rows.len() as u64) {
+        return Err(adfilter_release_error());
+    }
+    let publishers: Vec<&Value> = rows.iter().filter(|job|
+        job.get("name").and_then(Value::as_str) == Some("Governed task publication")
+    ).collect();
+    if publishers.len() != 1 { return Err(adfilter_release_error()); }
+    let publisher = publishers[0];
+    if publisher.get("run_id").and_then(Value::as_u64) != Some(id)
+        || publisher.get("run_attempt").and_then(Value::as_u64) != Some(attempt)
+        || publisher.get("head_sha").and_then(Value::as_str) != Some(head_sha)
+        || publisher.get("head_branch").and_then(Value::as_str) != Some(control_default_branch)
+        || publisher.get("status").and_then(Value::as_str) != Some("completed")
+        || publisher.get("conclusion").and_then(Value::as_str) != Some("success")
+    {
+        return Err(adfilter_release_error());
+    }
+    let steps = publisher.get("steps").and_then(Value::as_array).ok_or_else(adfilter_release_error)?;
+    for name in ["Prepare verified AdFilter release", "Enforce AdFilter release privacy gate",
+        "Upload verified AdFilter release", "Dispatch verified AdFilter release"] {
+        let found: Vec<&Value> = steps.iter().filter(|step|
+            step.get("name").and_then(Value::as_str) == Some(name)
+        ).collect();
+        if found.len() != 1 || found[0].get("conclusion").and_then(Value::as_str) != Some("success") {
+            return Err(adfilter_release_error());
+        }
+    }
+    Ok(())
+}
+
 pub fn assert_stable_publication(
     branch_policy: &Value,
     repository: &str,
@@ -234,7 +372,10 @@ mod tests {
     }
 
     fn provenance() -> Value {
-        let request = request();
+        provenance_for(&request())
+    }
+
+    fn provenance_for(request: &Value) -> Value {
         json!({
             "schema_version": "1",
             "source_repository": request["source_repository"],
@@ -243,6 +384,116 @@ mod tests {
             "artifact_repository": request["artifact_repository"],
             "artifact_run_id": request["artifact_run_id"]
         })
+    }
+
+    fn adfilter_request() -> Value {
+        let mut request = request();
+        request["source_repository"] = json!(ADFILTER_DISTRIBUTION);
+        request["source_branch"] = json!("main");
+        request["requested_version"] = json!("2027.1.2");
+        request["request_id"] = json!("adfilter-task-123-1");
+        request["artifact_name"] = json!("adfilter-release-123-1");
+        request["artifact_run_id"] = json!(123);
+        request
+    }
+
+    fn adfilter_manifest() -> Value {
+        let assets = ["adfilter.txt", "LICENSE", "adfilter.txt.license", "THIRD_PARTY_NOTICES.md"]
+            .iter().map(|name| json!({"name":name, "sha256":"a".repeat(64)})).collect::<Vec<_>>();
+        json!({
+            "schema_version": "1",
+            "target_repository": ADFILTER_DISTRIBUTION,
+            "release_key": "adfilter",
+            "version": "2027.1.2",
+            "release_name": "AdFilter 20270102",
+            "release_notes": "Date-verified generated filter rules.",
+            "prerelease": false,
+            "license": {"expression": "GPL-3.0-only", "file": "LICENSE"},
+            "assets": assets
+        })
+    }
+
+    #[test]
+    fn adfilter_release_requires_exact_public_identity_and_real_calendar_date() {
+        let branches: Value = serde_json::from_str(include_str!("../../policies/rulesets.json")).unwrap();
+        let policy = json!({"fongap-labs/external-vault": ["release-source", "release-target"]});
+        let request = adfilter_request();
+        let manifest = adfilter_manifest();
+        assert!(assert_adfilter_manifest(&request, &manifest).is_ok());
+        assert!(assert_adfilter_manifest_binding(&request, &manifest, &manifest).is_ok());
+        let mut wrong_hash = manifest.clone();
+        wrong_hash["assets"][0]["sha256"] = json!("b".repeat(64));
+        assert!(assert_adfilter_manifest_binding(&request, &manifest, &wrong_hash).is_err());
+        let target = release_target_from_artifact(
+            &request, &manifest, &provenance_for(&request), &policy,
+            "fongap-labs/action-worker", &branches,
+        ).unwrap();
+        assert_eq!(target.release_tag, "adfilter-v2027.1.2");
+        for (field, value) in [
+            ("target_repository", json!("fongap-labs/delta")),
+            ("release_key", json!("other")),
+            ("prerelease", json!(true)),
+            ("release_name", json!("AdFilter 20261231")),
+            ("license", json!({"expression":"MIT","file":"LICENSE"})),
+            ("assets", json!([{"name":"adfilter.txt","sha256":"a".repeat(64)}])),
+        ] {
+            let mut wrong = manifest.clone();
+            wrong[field] = value;
+            assert!(assert_adfilter_manifest(&request, &wrong).is_err());
+        }
+        for version in ["2027.2.29", "2027.13.1", "2027.1.0", "2027.01.02", "2027.1.2-beta.1"] {
+            let mut wrong = request.clone();
+            wrong["requested_version"] = json!(version);
+            assert!(assert_adfilter_manifest(&wrong, &manifest).is_err());
+        }
+        assert_eq!(adfilter_date("2028.2.29").as_deref(), Some("20280229"));
+        let mut wrong = request.clone();
+        wrong["source_repository"] = json!("fongap-labs/internal-vault");
+        assert!(assert_adfilter_manifest(&wrong, &manifest).is_err());
+    }
+
+    #[test]
+    fn adfilter_producer_requires_successful_protected_steps_on_exact_attempt() {
+        let request = adfilter_request();
+        let run = json!({
+            "id":123, "run_attempt":1, "head_branch":"main", "head_sha":"a".repeat(40),
+            "path":".github/workflows/handle-task-dispatch.yml",
+            "event":"repository_dispatch", "actor":{"type":"Bot"},
+            "status":"completed", "conclusion":"success"
+        });
+        let steps = ["Prepare verified AdFilter release","Enforce AdFilter release privacy gate",
+              "Upload verified AdFilter release","Dispatch verified AdFilter release"]
+                .iter().map(|name|json!({"name":name,"conclusion":"success"})).collect::<Vec<_>>();
+        let jobs = json!({"total_count":1,"jobs":[{
+            "name":"Governed task publication", "run_id":123, "run_attempt":1, "conclusion":"success",
+            "head_sha":"a".repeat(40),"head_branch":"main","status":"completed",
+            "steps":steps
+        }]});
+        assert!(assert_adfilter_artifact_producer(&request,&run,&jobs,"main").is_ok());
+        assert!(assert_manual_artifact_producer(&request,&run,"main").is_err());
+        for (field,value) in [
+            ("path",json!(".github/workflows/release-tool.yml")),
+            ("actor",json!({"type":"User"})),("run_attempt",json!(2)),
+            ("conclusion",json!("failure")),("head_branch",json!("topic"))
+        ] {
+            let mut invalid = run.clone();
+            invalid[field] = value;
+            assert!(assert_adfilter_artifact_producer(&request,&invalid,&jobs,"main").is_err());
+        }
+        for field in ["artifact_name","request_id","source_repository","source_branch"] {
+            let mut invalid = request.clone();
+            invalid[field] = json!("incorrect");
+            assert!(assert_adfilter_artifact_producer(&invalid,&run,&jobs,"main").is_err());
+        }
+        let mut incomplete = jobs.clone();
+        incomplete["jobs"][0]["steps"][1]["conclusion"] = json!("skipped");
+        assert!(assert_adfilter_artifact_producer(&request,&run,&incomplete,"main").is_err());
+        incomplete = jobs.clone();
+        incomplete["jobs"][0]["run_attempt"] = json!(2);
+        assert!(assert_adfilter_artifact_producer(&request,&run,&incomplete,"main").is_err());
+        incomplete = jobs.clone();
+        incomplete["total_count"] = json!(2);
+        assert!(assert_adfilter_artifact_producer(&request,&run,&incomplete,"main").is_err());
     }
 
     #[test]
