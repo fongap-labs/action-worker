@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isJsonRecord } from "./github-api.ts";
 import { assertDshCandidateScope, assertDshRuntimeInputData, readReviewedDshPatchSet } from "./dsh-candidate-scope.ts";
 import { resolveDshNpmArtifact } from "./dsh-npm-artifact.ts";
-import { isDshProductRelease, isPublishedDshRelease } from "./dsh-upstream-discovery.ts";
+import { isDshProductRelease, isPublishedDshRelease } from "./dsh-release-identity.ts";
 import { createGithubContentsTransport, deriveStateLedgerKeyFromStatusKeyring,
   StateLedgerStore, STATE_LEDGER_BRANCH, type StateLedgerDocument, type DshPromotionReceipt } from "./state-ledger.ts";
 import { CliError, handleError, isMain, runCommand, runText } from "./runtime-command.ts";
