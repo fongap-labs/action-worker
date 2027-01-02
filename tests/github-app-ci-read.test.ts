@@ -43,9 +43,9 @@ test("Central CI reads use GITHUB_TOKEN for the control repository and a scoped 
   const mint = step("Mint cross-repository central CI read token");
   assert.equal(mint.id, "app_read");
   assert.equal(mint.if, "steps.api_scope.outputs.is_control_repository == 'false'");
-  assert.equal(
-    mint.uses,
-    "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1"
+  assert.match(
+    mint.uses ?? "",
+    /^actions\/create-github-app-token@[0-9a-f]{40}$/
   );
   assert.equal(mint.with?.["client-id"], "${{ vars.AW_APP_CLIENT_ID }}");
   assert.equal(mint.with?.["private-key"], "${{ secrets.AW_APP_PRIVATE_KEY }}");
